@@ -648,7 +648,7 @@ export function HomePage() {
     ? "Your wallet is ready. Log one purchase and I'll start building your picture."
     : weekInsight
   const briefSecondary = dayZero
-    ? 'You can also tell me your current balance, or peek at the starter plan I set up.'
+    ? 'You can also tell me your current balance in chat.'
     : auraLabel === 'Comfortable'
       ? "You're in good shape. Ask me before a big buy if you want a second opinion."
       : auraLabel === 'Tight'

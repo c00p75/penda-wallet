@@ -35,7 +35,13 @@ export async function createWallet(name: string, baseCurrency: string): Promise<
     .rpc('create_wallet_with_owner', { p_name: name, p_base_currency: baseCurrency })
     .single()
 
-  if (error) throw error
+  if (error) {
+    const message =
+      typeof error.message === 'string' && error.message
+        ? error.message
+        : 'Could not create wallet.'
+    throw new Error(message)
+  }
   return data as Wallet
 }
 

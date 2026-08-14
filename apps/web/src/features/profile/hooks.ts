@@ -17,7 +17,10 @@ export function useProfile(userId: string | undefined) {
 export function useUpdateProfile(userId: string | undefined) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (input: ProfileInput) => updateProfile(userId!, input),
+    mutationFn: (input: ProfileInput) => {
+      if (!userId) throw new Error('Not signed in.')
+      return updateProfile(userId, input)
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: profileKey(userId) }),
   })
 }

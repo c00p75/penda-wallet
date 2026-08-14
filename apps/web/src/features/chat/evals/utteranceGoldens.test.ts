@@ -331,6 +331,18 @@ const GOLDENS: Golden[] = [
       end_date: '2026-07-21',
     },
   },
+  {
+    id: 'balance-multi-source',
+    utterance: 'I have K134 in Airtel Money, K577 in Zanaco Bamk Account. Snf K7 cash',
+    tool: 'set_balance',
+    args: {
+      sources: [
+        { name: 'Airtel Money', amount: 134, kind: 'Mobile money' },
+        { name: 'Zanaco Bank Account', amount: 577, kind: 'Bank' },
+        { name: 'Cash', amount: 7, kind: 'Cash' },
+      ],
+    },
+  },
   // Adversarial / easy-to-get-wrong cases
   {
     id: 'loan-not-plain-tx',

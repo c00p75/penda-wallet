@@ -20,7 +20,7 @@ describe('suggestedPromptsFor', () => {
     expect(prompts.some((p) => p.label.startsWith('I spent'))).toBe(true)
     expect(prompts.some((p) => p.label.startsWith('My balance is'))).toBe(true)
     expect(prompts.some((p) => /spent this week/i.test(p.label))).toBe(false)
-    expect(prompts.some((p) => /simple budget/i.test(p.label))).toBe(true)
+    expect(prompts.some((p) => /budget|goal|plan|save for/i.test(p.label))).toBe(false)
   })
 
   it('first-run prompts ignore page context', () => {

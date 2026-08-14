@@ -21,6 +21,7 @@ describe('viewHrefFor', () => {
     ['budget', 'b1', '/budgets?budget=b1'],
     ['goal', 'g1', '/goals/g1'],
     ['goal', undefined, '/goals'],
+    ['account', undefined, '/'],
     ['debt', undefined, '/goals?tab=debts'],
     ['debt', 'd1', '/goals?debt=d1'],
     ['memory', undefined, '/journal'],
@@ -39,6 +40,7 @@ describe('listHrefFor / listLabelFor', () => {
     ['budget', '/budgets', 'View budgets'],
     ['goal', '/goals', 'View goals'],
     ['debt', '/goals?tab=debts', 'View debts'],
+    ['account', '/', 'View pockets'],
     ['memory', '/journal', 'View journal'],
     ['summary', '/analytics', 'View analytics'],
     ['wallet', undefined, undefined],
@@ -85,6 +87,10 @@ describe('pendingToTrailActions / mergeTrailActions', () => {
       pendingKind: 'delete',
       viewHref: '/transactions',
     })
+  })
+
+  it('maps a create-account pending action to create_pocket', () => {
+    expect(pendingTool('create', 'account')).toBe('create_pocket')
   })
 
   it('maps a reconcile (set_balance) pending action to the set_balance tool', () => {

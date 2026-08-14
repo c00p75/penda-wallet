@@ -12,7 +12,7 @@ const DEFAULT_STATE: GettingStartedState = {
   balanceTouched: false,
 }
 
-export type WalkthroughPhase = 'pockets' | 'goal' | 'log' | 'balance' | 'done'
+export type WalkthroughPhase = 'pockets' | 'log' | 'balance' | 'done'
 
 export type WalkthroughState = {
   phase: WalkthroughPhase
@@ -63,13 +63,15 @@ export function loadWalkthrough(walletId: string): WalkthroughState | null {
   try {
     const raw = localStorage.getItem(walkthroughKey(walletId))
     if (!raw) return null
-    const parsed = JSON.parse(raw) as Partial<WalkthroughState>
-    const validPhases: WalkthroughPhase[] = ['pockets', 'goal', 'log', 'balance', 'done']
-    if (!parsed.phase || !validPhases.includes(parsed.phase)) {
+    const parsed = JSON.parse(raw) as { phase?: string; skippedLog?: boolean; skippedBalance?: boolean }
+    // Older walkthroughs paused on a goal/plan step we no longer run.
+    const phase = (parsed.phase === 'goal' ? 'log' : parsed.phase) as WalkthroughPhase | undefined
+    const validPhases: WalkthroughPhase[] = ['pockets', 'log', 'balance', 'done']
+    if (!phase || !validPhases.includes(phase)) {
       return null
     }
     return {
-      phase: parsed.phase,
+      phase,
       skippedLog: !!parsed.skippedLog,
       skippedBalance: !!parsed.skippedBalance,
     }

@@ -1,5 +1,4 @@
 import { currencySymbol } from '@/lib/currencies'
-import { GOAL_OPTIONS, type PrimaryGoal } from '@/features/profile/onboardingOptions'
 import {
   personalityMeta,
   resolveAiPersonality,
@@ -18,7 +17,6 @@ import {
 
 export interface LogOpenerInput {
   personality: AiPersonality | string
-  goals: PrimaryGoal[]
   currency: string
 }
 
@@ -41,30 +39,15 @@ function personaVoiceBeat(personality: AiPersonality | string): string {
   }
 }
 
-function goalsPhrase(goals: PrimaryGoal[]): string | null {
-  if (goals.length === 0) return null
-  const labels = goals.map((g) => {
-    const meta = GOAL_OPTIONS.find((o) => o.value === g)
-    return (meta?.label ?? g).replace(/^Just /, '').replace(/\.$/, '')
-  })
-  if (labels.length === 1) return labels[0]!
-  if (labels.length === 2) return `${labels[0]} and ${labels[1]}`
-  return `${labels.slice(0, -1).join(', ')}, and ${labels[labels.length - 1]}`
-}
-
 /** Step 1 of the chat: welcome, sell the "just talk to me" promise, log a purchase. */
 export function buildLogOpener(input: LogOpenerInput): string {
-  const { goals, currency } = input
+  const { currency } = input
   const persona = personalityMeta(input.personality)
   const sym = currencySymbol(currency)
-  const goalLine = goalsPhrase(goals)
-  const goalBeat = goalLine
-    ? ` You said you want to ${goalLine.toLowerCase()}. I'll keep that in mind.`
-    : ''
 
   return (
-    `Hi, I'm ${persona.name}, your money companion inside Penda. ${personaVoiceBeat(input.personality)}` +
-    `${goalBeat} Here's the whole idea: ` +
+    `Hi, I'm ${persona.name}, your money companion inside Penda. ${personaVoiceBeat(input.personality)} ` +
+    `Here's the whole idea: ` +
     `you just talk to me like a friend, and I keep your money organized behind the scenes. ` +
     `No spreadsheets, no forms, no receipts to file. Let's try it right now. ` +
     `Tell me one thing you spent recently, like "coffee ${sym}4" or "groceries ${sym}60", ` +
@@ -77,9 +60,10 @@ export function buildBalanceOpener(currency: string): string {
   const sym = currencySymbol(currency)
   return (
     `Nice, that's logged and categorized already. Easier than a spreadsheet, right? ` +
-    `Now the one number that makes everything else trustworthy: how much do you actually ` +
-    `have right now, across cash, bank, and mobile money together? ` +
-    `Just tell me the total, like "${sym}1,200" or "about 350". ` +
-    `I'll lock it in as your starting balance so your safe-to-spend is always real, not a guess.`
+    `Now the numbers that make everything else trustworthy: what do you actually have right now? ` +
+    `One total is fine, like "${sym}1,200" or "about 350". ` +
+    `Or split it by where it lives, like "${sym}134 in Airtel, ${sym}577 in Zanaco, ${sym}7 cash". ` +
+    `I'll add a pocket for each source you name, and lock those in as your starting balances ` +
+    `so your safe-to-spend is always real, not a guess.`
   )
 }

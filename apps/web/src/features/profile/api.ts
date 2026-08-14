@@ -58,20 +58,71 @@ function normalizeProfile(row: Record<string, unknown>): Profile {
   }
 }
 
+function errorText(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message
+  if (error && typeof error === 'object') {
+    const o = error as { message?: unknown; details?: unknown; hint?: unknown }
+    if (typeof o.message === 'string' && o.message) return o.message
+    if (typeof o.details === 'string' && o.details) return o.details
+    if (typeof o.hint === 'string' && o.hint) return o.hint
+  }
+  return 'Could not update your profile.'
+}
+
+function asError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(errorText(error))
+}
+
+function mentionsPrimaryGoals(error: unknown): boolean {
+  return /primary_goals/i.test(errorText(error))
+}
+
 export async function fetchProfile(userId: string): Promise<Profile> {
   const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).single()
-  if (error) throw error
+  if (error) throw asError(error)
   return normalizeProfile(data as Record<string, unknown>)
 }
 
 export async function updateProfile(userId: string, input: ProfileInput): Promise<Profile> {
-  const { data, error } = await supabase
-    .from('profiles')
-    .update(input)
-    .eq('id', userId)
-    .select('*')
-    .single()
+  const attempt = async (patch: ProfileInput) => {
+    const { data, error } = await supabase
+      .from('profiles')
+      .update(patch)
+      .eq('id', userId)
+      .select('*')
+      .maybeSingle()
+    return { data: (data as Record<string, unknown> | null) ?? null, error }
+  }
 
-  if (error) throw error
-  return normalizeProfile(data as Record<string, unknown>)
+  let patch: ProfileInput = input
+  let { data, error } = await attempt(patch)
+
+  // Older remotes may lack `primary_goals`, or reject the array check.
+  // Keep the scalar `primary_goal` so onboarding can still finish.
+  if (error && mentionsPrimaryGoals(error) && 'primary_goals' in patch) {
+    const { primary_goals: _ignored, ...rest } = patch
+    patch = rest
+    ;({ data, error } = await attempt(patch))
+  }
+
+  if (error) throw asError(error)
+  if (data) return normalizeProfile(data)
+
+  const upsertAttempt = async (row: ProfileInput) => {
+    const { data: upserted, error: upsertError } = await supabase
+      .from('profiles')
+      .upsert({ id: userId, ...row })
+      .select('*')
+      .single()
+    return { data: (upserted as Record<string, unknown> | null) ?? null, error: upsertError }
+  }
+
+  let upserted = await upsertAttempt(patch)
+  if (upserted.error && mentionsPrimaryGoals(upserted.error) && 'primary_goals' in patch) {
+    const { primary_goals: _ignored, ...rest } = patch
+    upserted = await upsertAttempt(rest)
+  }
+  if (upserted.error) throw asError(upserted.error)
+  if (!upserted.data) throw new Error('Could not update your profile.')
+  return normalizeProfile(upserted.data)
 }

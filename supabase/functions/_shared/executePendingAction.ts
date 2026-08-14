@@ -100,7 +100,7 @@ export const DOMAIN_TABLES: Record<
     // and isn't exposed via chat; renaming isn't either, only create.
     deletable: false,
     columns: [],
-    createColumns: ['wallet_id', 'name', 'kind_id', 'provider_id', 'icon'],
+    createColumns: ['wallet_id', 'name', 'kind_id', 'icon'],
   },
   recurring: {
     table: 'recurring_transactions',
@@ -287,6 +287,11 @@ async function executeReconcile(
   supabase: SupabaseClient<Database>,
   action: PendingActionRow,
 ): Promise<{ targetId?: string }> {
+  const sources = Array.isArray(action.patch?.sources) ? action.patch.sources : null
+  if (sources && sources.length > 0) {
+    return await executeSourceBalances(supabase, action, sources)
+  }
+
   const amount = Number(action.patch?.amount)
   if (!Number.isFinite(amount) || amount < 0) {
     throw new Error('A balance must be a number that is zero or more.')
@@ -311,26 +316,14 @@ async function executeReconcile(
 
   let targetId = action.target_id
   if (deltaMinor !== 0) {
-    const categoryId = await fetchBalanceAdjustmentCategoryId(supabase)
-    const { data: adjustment, error: adjError } = await supabase
-      .from('transactions')
-      .insert({
-        wallet_id: action.wallet_id,
-        created_by: action.user_id,
-        account_id: accountId,
-        category_id: categoryId,
-        amount_minor: Math.abs(deltaMinor),
-        currency: wallet.base_currency,
-        type: deltaMinor > 0 ? 'income' : 'expense',
-        merchant: null,
-        description: 'Balance reconciliation adjustment',
-        transaction_date: new Date().toISOString().slice(0, 10),
-        source: 'chat',
-      })
-      .select('id')
-      .single()
-    if (adjError) throw adjError
-    targetId = adjustment.id
+    const posted = await postBalanceAdjustment(supabase, {
+      walletId: action.wallet_id,
+      userId: action.user_id,
+      accountId,
+      currency: wallet.base_currency,
+      deltaMinor,
+    })
+    targetId = posted
   }
 
   const { error: reconError } = await supabase.from('balance_reconciliations').insert({
@@ -350,4 +343,118 @@ async function executeReconcile(
   if (updateError) throw updateError
 
   return { targetId }
+}
+
+type StagedSource = {
+  name?: unknown
+  amount_minor?: unknown
+  kind_id?: unknown
+  icon?: unknown
+  account_id?: unknown
+}
+
+async function executeSourceBalances(
+  supabase: SupabaseClient<Database>,
+  action: PendingActionRow,
+  sources: StagedSource[],
+): Promise<{ targetId?: string }> {
+  const { data: wallet, error: walletError } = await supabase
+    .from('wallets')
+    .select('base_currency')
+    .eq('id', action.wallet_id)
+    .single()
+  if (walletError) throw walletError
+
+  let totalActual = 0
+  let totalComputed = 0
+  let lastTargetId = action.target_id
+  let postedAny = false
+
+  for (const src of sources) {
+    const name = typeof src.name === 'string' ? src.name.trim() : ''
+    const amountMinor = Math.round(Number(src.amount_minor))
+    if (!name || !Number.isFinite(amountMinor) || amountMinor < 0) continue
+
+    let accountId = typeof src.account_id === 'string' && src.account_id ? src.account_id : null
+    if (!accountId) {
+      const { data: created, error: createError } = await supabase
+        .from('accounts')
+        .insert({
+          wallet_id: action.wallet_id,
+          name,
+          kind_id: typeof src.kind_id === 'string' ? src.kind_id : null,
+          icon: typeof src.icon === 'string' ? src.icon : null,
+          is_default: false,
+        })
+        .select('id')
+        .single()
+      if (createError) throw createError
+      accountId = created.id
+    }
+
+    const computedMinor = await computeAccountBalanceMinor(supabase, accountId)
+    totalComputed += computedMinor
+    totalActual += amountMinor
+    const deltaMinor = amountMinor - computedMinor
+    if (deltaMinor !== 0) {
+      lastTargetId = await postBalanceAdjustment(supabase, {
+        walletId: action.wallet_id,
+        userId: action.user_id,
+        accountId,
+        currency: wallet.base_currency,
+        deltaMinor,
+      })
+      postedAny = true
+    }
+  }
+
+  const { error: reconError } = await supabase.from('balance_reconciliations').insert({
+    wallet_id: action.wallet_id,
+    user_id: action.user_id,
+    computed_balance_minor: totalComputed,
+    actual_balance_minor: totalActual,
+    status: postedAny ? 'adjusted' : 'confirmed',
+  })
+  if (reconError) throw reconError
+
+  const patch = { ...(action.patch ?? {}), __hasAdjustment: postedAny }
+  const { error: updateError } = await supabase
+    .from('ai_pending_actions')
+    .update({ target_id: lastTargetId, patch })
+    .eq('id', action.id)
+  if (updateError) throw updateError
+
+  return { targetId: lastTargetId }
+}
+
+async function postBalanceAdjustment(
+  supabase: SupabaseClient<Database>,
+  input: {
+    walletId: string
+    userId: string
+    accountId: string | null
+    currency: string
+    deltaMinor: number
+  },
+): Promise<string> {
+  const categoryId = await fetchBalanceAdjustmentCategoryId(supabase)
+  const { data: adjustment, error: adjError } = await supabase
+    .from('transactions')
+    .insert({
+      wallet_id: input.walletId,
+      created_by: input.userId,
+      account_id: input.accountId,
+      category_id: categoryId,
+      amount_minor: Math.abs(input.deltaMinor),
+      currency: input.currency,
+      type: input.deltaMinor > 0 ? 'income' : 'expense',
+      merchant: null,
+      description: 'Balance reconciliation adjustment',
+      transaction_date: new Date().toISOString().slice(0, 10),
+      source: 'chat',
+    })
+    .select('id')
+    .single()
+  if (adjError) throw adjError
+  return adjustment.id
 }

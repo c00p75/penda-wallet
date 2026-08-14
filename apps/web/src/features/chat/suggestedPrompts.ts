@@ -28,7 +28,6 @@ export function suggestedPromptsFor(
       { label: `I spent ${sym}`, autoSend: false },
       { label: `My balance is ${sym}`, autoSend: false },
       { label: 'I get paid on ', autoSend: false },
-      { label: 'Help me set a simple budget', autoSend: true },
     ]
   }
 
