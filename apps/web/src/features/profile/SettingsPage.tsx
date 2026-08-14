@@ -502,6 +502,7 @@ export function SettingsContent({ walletPanel }: SettingsContentProps) {
                   ['reminders', 'Bill & debt reminders'],
                   ['tips', 'Tips'],
                   ['morning_minute', 'Morning money-minute'],
+                  ['re_engagement', 'Nudge me if I disappear'],
                   ['insights', 'Weekly insights'],
                   ['annual_recap', 'Annual year-in-review'],
                   ['alerts', 'Budget alerts'],
@@ -526,6 +527,10 @@ export function SettingsContent({ walletPanel }: SettingsContentProps) {
                   ) : key === 'reminders' ? (
                     <p className="text-xs text-muted-foreground">
                       Bills and debts with a due date, the day before and the day they’re due.
+                    </p>
+                  ) : key === 're_engagement' ? (
+                    <p className="text-xs text-muted-foreground">
+                      A gentle push after a few days away. At most once a week (needs Tips on).
                     </p>
                   ) : null}
                 </div>

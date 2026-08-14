@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { useAuthStore } from '@/store/authStore'
-import { recordNotificationOpen, refreshPushSubscription } from './api'
+import { bumpLastActive, recordNotificationOpen, refreshPushSubscription } from './api'
 
 /**
  * Handles service-worker messages for push subscription rotation and
@@ -17,6 +17,32 @@ export function PushLifecycle() {
   useEffect(() => {
     if (!userId) return
     void refreshPushSubscription(userId).catch(() => {})
+  }, [userId])
+
+  // Keep the server-side last_active_at fresh so the re-engagement cron only
+  // pings genuinely absent users. The RPC self-throttles to a 15-minute
+  // interval, so the extra event handlers are basically free.
+  useEffect(() => {
+    if (!userId) return
+
+    void bumpLastActive().catch(() => {})
+
+    function onVisibility() {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void bumpLastActive().catch(() => {})
+      }
+    }
+
+    function onFocus() {
+      void bumpLastActive().catch(() => {})
+    }
+
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('focus', onFocus)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('focus', onFocus)
+    }
   }, [userId])
 
   // Cold start from a push notification: the service worker had no window

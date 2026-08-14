@@ -1,6 +1,7 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2'
 import type { Database } from './database.types.ts'
 import { sendPush } from './push.ts'
+import { sendExpoPush } from './expoPush.ts'
 
 export type PushPayload = { title: string; body: string; url?: string; tag?: string; notificationId?: string }
 
@@ -99,12 +100,90 @@ export async function deliverPushToUser(
     }
   }
 
+  const expoPushed = await deliverExpoPushToUser(supabase, opts)
+  pushed = pushed || expoPushed
+
   if (pushed && opts.notificationId) {
     await supabase
       .from('notifications')
       .update({ push_sent_at: new Date().toISOString() })
       .eq('id', opts.notificationId)
       .is('push_sent_at', null)
+  }
+
+  return pushed
+}
+
+/**
+ * Fan out to every active Expo push token for the user. Mirrors the VAPID
+ * loop above: 'gone' tokens (DeviceNotRegistered) are deleted so we don't
+ * keep hammering dead devices, and failures bump failure_count with the same
+ * 8-strike disable rule.
+ */
+async function deliverExpoPushToUser(
+  supabase: SupabaseClient<Database>,
+  opts: {
+    userId: string
+    notificationId: string | null
+    payload: PushPayload
+  },
+): Promise<boolean> {
+  const { data: tokens } = await supabase
+    .from('expo_push_tokens')
+    .select('id, token, failure_count')
+    .eq('user_id', opts.userId)
+    .is('disabled_at', null)
+
+  let pushed = false
+  for (const row of tokens ?? []) {
+    const result = await sendExpoPush(row.token, {
+      title: opts.payload.title,
+      body: opts.payload.body,
+      data: {
+        url: opts.payload.url ?? '/notifications',
+        notificationId: opts.payload.notificationId ?? opts.notificationId ?? null,
+      },
+      categoryId: opts.payload.tag ?? undefined,
+    })
+
+    if (result.ok) {
+      pushed = true
+      await supabase.from('push_delivery_attempts').insert({
+        user_id: opts.userId,
+        subscription_id: null,
+        notification_id: opts.notificationId,
+        status: 'sent',
+        status_code: 200,
+      })
+      await supabase
+        .from('expo_push_tokens')
+        .update({ failure_count: 0, last_seen_at: new Date().toISOString(), disabled_at: null })
+        .eq('id', row.id)
+      continue
+    }
+
+    await supabase.from('push_delivery_attempts').insert({
+      user_id: opts.userId,
+      subscription_id: null,
+      notification_id: opts.notificationId,
+      status: result.gone ? 'gone' : 'failed',
+      status_code: null,
+      error: result.error,
+    })
+
+    if (result.gone) {
+      await supabase.from('expo_push_tokens').delete().eq('id', row.id)
+      continue
+    }
+
+    const failures = (row.failure_count ?? 0) + 1
+    await supabase
+      .from('expo_push_tokens')
+      .update({
+        failure_count: failures,
+        disabled_at: failures >= 8 ? new Date().toISOString() : null,
+      })
+      .eq('id', row.id)
   }
 
   return pushed

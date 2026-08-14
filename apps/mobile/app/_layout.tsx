@@ -12,6 +12,8 @@ import { supabase } from '@/src/lib/supabase';
 import { useAuthStore } from '@/src/store/authStore';
 import { LockGate } from '@/src/components/LockGate';
 import { useSmsIngest } from '@/src/hooks/useSmsIngest';
+import { useActivityTracker } from '@/src/hooks/useActivityTracker';
+import { usePushRegistration } from '@/src/hooks/usePushRegistration';
 import { colors } from '@/src/lib/theme';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -39,6 +41,8 @@ async function createSessionFromUrl(url: string) {
 function AuthHooks() {
   const session = useAuthStore((s) => s.session);
   useSmsIngest();
+  useActivityTracker();
+  usePushRegistration();
   if (!session) return null;
   return <LockGate />;
 }

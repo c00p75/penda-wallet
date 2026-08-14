@@ -52,6 +52,16 @@ export async function recordNotificationOpen(id: string): Promise<void> {
   if (error) throw error
 }
 
+/**
+ * Update the server-side last_active_at so the re-engagement cron knows when
+ * to leave the user alone. Cheap: the RPC no-ops when the previous value is
+ * fresher than 15 minutes, so calling it on every foreground return is fine.
+ */
+export async function bumpLastActive(): Promise<void> {
+  const { error } = await supabase.rpc('bump_last_active')
+  if (error) throw error
+}
+
 export async function archiveNotification(id: string): Promise<void> {
   const { error } = await supabase
     .from('notifications')

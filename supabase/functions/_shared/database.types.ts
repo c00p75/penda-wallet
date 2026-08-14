@@ -1345,6 +1345,7 @@ export type Database = {
           scheduled_deletion_at: string | null
           tax_reserve_pct: number
           timezone: string | null
+          last_active_at: string | null
         }
         Insert: {
           ai_consent?: Json
@@ -1376,6 +1377,7 @@ export type Database = {
           scheduled_deletion_at?: string | null
           tax_reserve_pct?: number
           timezone?: string | null
+          last_active_at?: string | null
         }
         Update: {
           ai_consent?: Json
@@ -1407,6 +1409,7 @@ export type Database = {
           scheduled_deletion_at?: string | null
           tax_reserve_pct?: number
           timezone?: string | null
+          last_active_at?: string | null
         }
         Relationships: [
           {
@@ -1524,6 +1527,53 @@ export type Database = {
           },
           {
             foreignKeyName: "push_outbox_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      expo_push_tokens: {
+        Row: {
+          app_version: string | null
+          created_at: string
+          device_name: string | null
+          disabled_at: string | null
+          failure_count: number
+          id: string
+          last_seen_at: string
+          platform: string
+          token: string
+          user_id: string
+        }
+        Insert: {
+          app_version?: string | null
+          created_at?: string
+          device_name?: string | null
+          disabled_at?: string | null
+          failure_count?: number
+          id?: string
+          last_seen_at?: string
+          platform: string
+          token: string
+          user_id: string
+        }
+        Update: {
+          app_version?: string | null
+          created_at?: string
+          device_name?: string | null
+          disabled_at?: string | null
+          failure_count?: number
+          id?: string
+          last_seen_at?: string
+          platform?: string
+          token?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "expo_push_tokens_user_id_fkey"
             columns: ["user_id"]
             isOneToOne: false
             referencedRelation: "profiles"
@@ -2317,6 +2367,7 @@ export type Database = {
           transaction_id: string
         }[]
       }
+      bump_last_active: { Args: never; Returns: undefined }
       mark_notifications_read: { Args: { p_ids?: string[] }; Returns: number }
       mark_wallet_invite_delivered: {
         Args: { p_invite_id: string }

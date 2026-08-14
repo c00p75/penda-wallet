@@ -11,6 +11,8 @@ import { useAuthStore } from '@/src/store/authStore';
 import { useWalletStore } from '@/src/store/walletStore';
 import { useLockStore } from '@/src/store/lockStore';
 import { useSmsStore } from '@/src/store/smsStore';
+import { usePushStore } from '@/src/store/pushStore';
+import { registerForExpoPush, unregisterExpoPush } from '@/src/lib/pushRegistration';
 
 const MORE_LINKS = [
   { href: '/cashflow', label: 'Cashflow', icon: 'trending-up-outline' as const },
@@ -34,6 +36,35 @@ export default function SettingsScreen() {
   const disableLock = useLockStore((s) => s.disable);
   const smsEnabled = useSmsStore((s) => s.enabled);
   const setSmsEnabled = useSmsStore((s) => s.setEnabled);
+  const pushEnabled = usePushStore((s) => s.enabled);
+  const setPushEnabled = usePushStore((s) => s.setEnabled);
+
+  async function togglePush(on: boolean) {
+    if (!session?.user.id) return;
+    if (on) {
+      const result = await registerForExpoPush(session.user.id);
+      if (result.ok) {
+        setPushEnabled(true);
+      } else {
+        const message =
+          result.reason === 'denied'
+            ? 'Notifications are blocked. Enable them for Penda in system settings, then try again.'
+            : result.reason === 'no_project_id'
+              ? 'Push is not configured for this build yet. Contact support.'
+              : result.reason === 'not_supported'
+                ? 'Push is only supported on iOS and Android.'
+                : result.message ?? 'Could not register for push.';
+        Alert.alert('Push not enabled', message);
+      }
+    } else {
+      try {
+        await unregisterExpoPush(session.user.id);
+      } catch {
+        // Non-fatal.
+      }
+      setPushEnabled(false);
+    }
+  }
 
   const { data: wallets = [], isLoading } = useQuery({
     queryKey: ['wallets', session?.user.id],
@@ -102,6 +133,25 @@ export default function SettingsScreen() {
         <Text variant="bodyMedium">Notifications</Text>
         <Ionicons name="chevron-forward" size={18} color={colors.textMuted} style={styles.chevron} />
       </AnimatedPressable>
+      <View style={styles.linkRow}>
+        <Ionicons name="notifications" size={20} color={colors.text} />
+        <View style={{ flex: 1 }}>
+          <Text variant="bodyMedium">Push on this device</Text>
+          <Text variant="caption" color={colors.textMuted}>
+            {pushEnabled === true
+              ? 'On. Bill reminders and tips will show as notifications.'
+              : pushEnabled === false
+                ? 'Off. Turn on to get bill reminders and tips.'
+                : 'Turn on to get bill reminders and tips.'}
+          </Text>
+        </View>
+        <Switch
+          value={pushEnabled === true}
+          onValueChange={(on) => void togglePush(on)}
+          trackColor={{ true: colors.irisSoft, false: colors.surfaceMuted }}
+          thumbColor={pushEnabled === true ? colors.iris : colors.textMuted}
+        />
+      </View>
 
       <Text variant="label" color={colors.textMuted} style={styles.sectionLabel}>
         Security

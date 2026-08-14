@@ -18,6 +18,13 @@ describe('normalizeNotificationPrefs', () => {
       updates: true,
       morning_minute: true,
       annual_recap: true,
+      re_engagement: true,
+    })
+  })
+
+  it('respects an explicit re_engagement=false', () => {
+    expect(normalizeNotificationPrefs({ re_engagement: false })).toMatchObject({
+      re_engagement: false,
     })
   })
 })
