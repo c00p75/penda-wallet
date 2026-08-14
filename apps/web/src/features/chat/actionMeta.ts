@@ -83,6 +83,12 @@ export const TOOL_UI: Record<string, ToolUiMeta> = {
     icon: ClipboardText,
     progress: 'Creating a pact…',
   },
+  create_pocket: {
+    domain: 'account',
+    label: 'Created pocket',
+    icon: Wallet,
+    progress: 'Adding a pocket…',
+  },
   set_balance: {
     domain: 'reconciliation',
     label: 'Confirm balance',
@@ -161,10 +167,11 @@ export function viewHrefFor(domain: string, targetId?: string): string | undefin
     case 'goal':
       return targetId ? `/goals/${targetId}` : '/goals'
     case 'debt':
-      // IOUs live on the Goals page debts tab (not settle-up splits).
       return targetId
         ? `/goals?debt=${encodeURIComponent(targetId)}`
         : '/goals?tab=debts'
+    case 'account':
+      return '/'
     case 'memory':
       return '/journal'
     case 'summary':
@@ -191,6 +198,8 @@ export function listHrefFor(domain: string): string | undefined {
       return '/goals'
     case 'debt':
       return '/goals?tab=debts'
+    case 'account':
+      return '/'
     case 'memory':
       return '/journal'
     case 'summary':
@@ -216,6 +225,8 @@ export function listLabelFor(domain: string): string | undefined {
       return 'View goals'
     case 'debt':
       return 'View debts'
+    case 'account':
+      return 'View pockets'
     case 'memory':
       return 'View journal'
     case 'summary':
@@ -248,6 +259,7 @@ const STAGING_TRAIL_TOOLS = new Set([
   'create_budget',
   'create_goal',
   'create_debt',
+  'create_pocket',
   'create_recurring_transaction',
   'create_pact',
 ])
@@ -269,6 +281,7 @@ export function pendingTool(kind: PendingAction['kind'], domain?: string): strin
     if (domain === 'goal') return 'create_goal'
     if (domain === 'debt') return 'create_debt'
     if (domain === 'pact') return 'create_pact'
+    if (domain === 'account') return 'create_pocket'
     return 'create_budget'
   }
   return 'update_record'

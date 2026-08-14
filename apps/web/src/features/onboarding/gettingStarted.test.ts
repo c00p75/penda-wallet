@@ -117,4 +117,12 @@ describe('gettingStarted helpers', () => {
     localStorage.setItem('penda:onboarding-walkthrough:w1', '{')
     expect(loadWalkthrough('w1')).toBeNull()
   })
+
+  it('resumes a leftover goal/plan phase as the log chat step', () => {
+    localStorage.setItem(
+      'penda:onboarding-walkthrough:w1',
+      JSON.stringify({ phase: 'goal', skippedLog: false, skippedBalance: false }),
+    )
+    expect(loadWalkthrough('w1')?.phase).toBe('log')
+  })
 })

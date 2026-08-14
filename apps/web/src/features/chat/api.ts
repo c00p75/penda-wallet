@@ -56,9 +56,10 @@ export async function sendChatMessage(
   conversationId?: string,
   pageContext?: PageContext,
   uiEdits?: UiEdit[],
+  onboarding?: boolean,
 ): Promise<ChatResponse> {
   const { data, error } = await supabase.functions.invoke<ChatResponse>('chat-message', {
-    body: { walletId, message, conversationId, pageContext, uiEdits },
+    body: { walletId, message, conversationId, pageContext, uiEdits, onboarding },
   })
 
   if (error) throw await unwrapFunctionError(error)
@@ -86,6 +87,7 @@ export async function sendChatMessageStream(
   handlers: ChatStreamHandlers,
   signal?: AbortSignal,
   uiEdits?: UiEdit[],
+  onboarding?: boolean,
 ): Promise<void> {
   const url = import.meta.env.VITE_SUPABASE_URL
   const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -109,6 +111,7 @@ export async function sendChatMessageStream(
       conversationId,
       pageContext,
       uiEdits,
+      onboarding,
       stream: true,
     }),
     signal,
@@ -216,11 +219,22 @@ export interface SynthesizeSpeechResult {
 export async function synthesizeSpeech(
   text: string,
   personality?: string,
+  signal?: AbortSignal,
 ): Promise<SynthesizeSpeechResult> {
-  const { data, error } = await supabase.functions.invoke<SynthesizeSpeechResult>(
-    'synthesize-speech',
-    { body: { text, personality } },
-  )
+  const invoke = supabase.functions.invoke<SynthesizeSpeechResult>('synthesize-speech', {
+    body: { text, personality },
+  })
+
+  const { data, error } = signal
+    ? await Promise.race([
+        invoke,
+        new Promise<never>((_, reject) => {
+          const fail = () => reject(new DOMException('Aborted', 'AbortError'))
+          if (signal.aborted) fail()
+          else signal.addEventListener('abort', fail, { once: true })
+        }),
+      ])
+    : await invoke
 
   if (error) throw await unwrapFunctionError(error)
   if (!data) throw new Error('Empty response from synthesize-speech function')

@@ -198,11 +198,22 @@ export interface SynthesizeSpeechResult {
 export async function synthesizeSpeech(
   text: string,
   personality?: string,
+  signal?: AbortSignal,
 ): Promise<SynthesizeSpeechResult> {
-  const { data, error } = await supabase.functions.invoke<SynthesizeSpeechResult>(
-    'synthesize-speech',
-    { body: { text, personality } },
-  );
+  const invoke = supabase.functions.invoke<SynthesizeSpeechResult>('synthesize-speech', {
+    body: { text, personality },
+  });
+
+  const { data, error } = signal
+    ? await Promise.race([
+        invoke,
+        new Promise<never>((_, reject) => {
+          const fail = () => reject(new DOMException('Aborted', 'AbortError'));
+          if (signal.aborted) fail();
+          else signal.addEventListener('abort', fail, { once: true });
+        }),
+      ])
+    : await invoke;
 
   if (error) throw await unwrapFunctionError(error);
   if (!data) throw new Error('Empty response from synthesize-speech function');

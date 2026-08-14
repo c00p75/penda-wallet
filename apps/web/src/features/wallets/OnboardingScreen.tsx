@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Plus } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -8,10 +8,7 @@ import { CurrencyCombobox } from '@/components/CurrencyCombobox'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/store/authStore'
 import { useWalletStore } from '@/store/walletStore'
-import { createMemory } from '@/features/memory/api'
-import { useUpdateProfile } from '@/features/profile/hooks'
-import { GOAL_OPTIONS, type PrimaryGoal } from '@/features/profile/onboardingOptions'
-import { buildOnboardingMemories } from '@/features/profile/onboarding'
+import { useProfile, useUpdateProfile } from '@/features/profile/hooks'
 import {
   clearWalkthrough,
   finalizeWalkthroughChecklist,
@@ -25,19 +22,17 @@ import { buildBalanceOpener, buildLogOpener } from '@/features/onboarding/walkth
 import { useChatStore } from '@/features/chat/chatStore'
 import { useLatestReconciliation } from '@/features/reconciliation/hooks'
 import { useTransactions } from '@/features/transactions/hooks'
-import { useProfile } from '@/features/profile/hooks'
-import { personaFromGoals } from '@/features/profile/personaFromGoals'
-import { resolveAiPersonality, type ActiveAiPersonality } from '@/features/profile/types'
+import { resolveAiPersonality } from '@/features/profile/types'
 import { AccountForm } from '@/features/accounts/AccountForm'
 import { useAccounts, useCreateAccount } from '@/features/accounts/hooks'
 import { useCreateWallet, useCurrentWallet } from './hooks'
 
-const STEPS = ['wallet', 'pockets', 'goal', 'log', 'balance'] as const
+const STEPS = ['wallet', 'pockets', 'log', 'balance'] as const
 type Step = (typeof STEPS)[number]
 type ChatStep = 'log' | 'balance'
 
-/** Wallet + pockets + goal are the form-based "onboarding" phase; the rest is the chat phase that follows it. */
-const ONBOARDING_STEPS: readonly Step[] = ['wallet', 'pockets', 'goal']
+/** Wallet + pockets are the form-based phase; log and balance happen in chat. */
+const ONBOARDING_STEPS: readonly Step[] = ['wallet', 'pockets']
 const CHAT_PHASE_STEPS: readonly Step[] = ['log', 'balance']
 
 /** Delay so the sheet can mount after the step card paints. */
@@ -65,15 +60,12 @@ function isChatStep(step: Step): step is ChatStep {
 // `error instanceof Error` misses them, masking the real DB message behind a
 // generic fallback right when it matters most for diagnosing a failure.
 function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message
-  if (
-    error &&
-    typeof error === 'object' &&
-    'message' in error &&
-    typeof (error as { message: unknown }).message === 'string' &&
-    (error as { message: string }).message
-  ) {
-    return (error as { message: string }).message
+  if (error instanceof Error && error.message) return error.message
+  if (error && typeof error === 'object') {
+    const o = error as { message?: unknown; details?: unknown; hint?: unknown }
+    if (typeof o.message === 'string' && o.message) return o.message
+    if (typeof o.details === 'string' && o.details) return o.details
+    if (typeof o.hint === 'string' && o.hint) return o.hint
   }
   return 'Could not finish setting up your wallet.'
 }
@@ -95,22 +87,9 @@ export function OnboardingScreen() {
 
   const [name, setName] = useState('My Wallet')
   const [currency, setCurrency] = useState('USD')
-  const [primaryGoals, setPrimaryGoals] = useState<PrimaryGoal[]>([])
-  /** Resolved at provision so the log opener does not race a profile refetch. */
-  const [walkthroughPersonality, setWalkthroughPersonality] = useState<ActiveAiPersonality | null>(
-    null,
-  )
   const [walletId, setWalletId] = useState<string | null>(null)
 
-  const personality =
-    walkthroughPersonality ?? resolveAiPersonality(profile?.ai_personality)
-  /** Prefer local picks; fall back to profile so resume mid-walkthrough keeps goal copy. */
-  const openerGoals = useMemo<PrimaryGoal[]>(() => {
-    if (primaryGoals.length > 0) return primaryGoals
-    if (profile?.primary_goals?.length) return profile.primary_goals
-    if (profile?.primary_goal) return [profile.primary_goal]
-    return []
-  }, [primaryGoals, profile?.primary_goals, profile?.primary_goal])
+  const personality = resolveAiPersonality(profile?.ai_personality)
   const [walkthrough, setWalkthrough] = useState<WalkthroughState | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [resumed, setResumed] = useState(false)
@@ -136,6 +115,7 @@ export function OnboardingScreen() {
     if (!isWalkthroughActive(currentWallet.id)) return
     const saved = loadWalkthrough(currentWallet.id)
     if (!saved || saved.phase === 'done') return
+    if (saved.phase !== 'pockets' && saved.phase !== 'log' && saved.phase !== 'balance') return
     setWalletId(currentWallet.id)
     setCurrency(currentWallet.base_currency)
     setWalkthrough(saved)
@@ -144,30 +124,12 @@ export function OnboardingScreen() {
     setResumed(true)
   }, [currentWallet, resumed, setWalkthroughActive])
 
-  // After resume (or late profile load), restore goals + persona for opener copy.
-  useEffect(() => {
-    if (!profile) return
-    if (walkthroughPersonality == null && profile.ai_personality) {
-      setWalkthroughPersonality(resolveAiPersonality(profile.ai_personality))
-    }
-    if (primaryGoals.length === 0) {
-      const fromProfile = profile.primary_goals?.length
-        ? profile.primary_goals
-        : profile.primary_goal
-          ? [profile.primary_goal]
-          : []
-      if (fromProfile.length > 0) setPrimaryGoals(fromProfile)
-    }
-  }, [profile, walkthroughPersonality, primaryGoals.length])
-
   // Chat-first: open Penda once AmbientChat can mount for this wallet.
   useEffect(() => {
     if (!isChatStep(step) || !activeWalletId) return
     if (openedChatForStepRef.current === step) return
     // AmbientChat returns null until the wallet is in the wallets query cache.
     if (!currentWallet || currentWallet.id !== activeWalletId) return
-    // On resume, wait for profile so the log opener has the right persona/goals.
-    if (step === 'log' && walkthroughPersonality == null && !profile) return
 
     // Penda speaks first each step: a local opener that sells, guides, and asks
     // for the data this step needs. The user's reply is then handled live.
@@ -180,7 +142,6 @@ export function OnboardingScreen() {
           assistantPortrait: personality,
           assistantSeed: buildLogOpener({
             personality,
-            goals: openerGoals,
             currency,
           }),
           onboardingSkip: {
@@ -211,10 +172,7 @@ export function OnboardingScreen() {
     currentWallet?.id,
     openChat,
     personality,
-    openerGoals,
     currency,
-    walkthroughPersonality,
-    profile,
   ])
 
   // When user closes balance chat after opening it, treat as engaged enough to continue.
@@ -222,12 +180,6 @@ export function OnboardingScreen() {
     if (step !== 'balance' || chatOpen || !balanceChatOpened) return
     setBalanceChatReturned(true)
   }, [step, chatOpen, balanceChatOpened])
-
-  function toggleGoal(value: PrimaryGoal) {
-    setPrimaryGoals((prev) =>
-      prev.includes(value) ? prev.filter((v) => v !== value) : [...prev, value],
-    )
-  }
 
   function goBack() {
     setStepIndex((i) => Math.max(i - 1, 0))
@@ -294,11 +246,13 @@ export function OnboardingScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, hasLogged, latestReconciliation])
 
-  // Wallet needs to exist before the pockets step can attach accounts to it,
-  // so creation happens here rather than waiting for the goal step like the
-  // rest of provisioning does.
+  // Wallet needs to exist before the pockets step can attach accounts to it.
   async function createWalletAndAdvance() {
     if (!userId) return
+    if (activeWalletId) {
+      setStepIndex(stepIndexFor('pockets'))
+      return
+    }
     setSubmitting(true)
     try {
       const wallet = await createWallet.mutateAsync({
@@ -307,7 +261,7 @@ export function OnboardingScreen() {
       })
 
       // Persisted from wallet creation onward (not just from 'log') so a
-      // refresh mid pockets/goal step resumes here instead of the gate
+      // refresh mid pockets step resumes here instead of the gate
       // seeing an existing money account with no active walkthrough and
       // dropping the user straight into Home. See shouldShowFirstRunOnboarding.
       const next: WalkthroughState = {
@@ -329,53 +283,6 @@ export function OnboardingScreen() {
     }
   }
 
-  async function finishGoals() {
-    if (!userId || !activeWalletId) return
-    setSubmitting(true)
-    try {
-      const personalityPick = personaFromGoals(primaryGoals)
-      setWalkthroughPersonality(personalityPick)
-
-      await updateProfile.mutateAsync({
-        mode: 'individual',
-        household_size: null,
-        ai_personality: personalityPick,
-        // Keep `primary_goal` as the top-priority pick for edge-function context.
-        primary_goal: primaryGoals[0] ?? null,
-        primary_goals: primaryGoals.length > 0 ? primaryGoals : null,
-        income_range: null,
-        gender: 'prefer_not_to_say',
-        notification_opt_in: false,
-      })
-
-      try {
-        const memories = buildOnboardingMemories(
-          {
-            mode: 'individual',
-            householdSize: null,
-            primaryGoals,
-            incomeRange: null,
-            gender: 'prefer_not_to_say',
-          },
-          activeWalletId,
-        )
-        await Promise.all(memories.map((m) => createMemory(userId, m)))
-      } catch {
-        // Best-effort enrichment.
-      }
-
-      persistWalkthrough({ phase: 'log', skippedLog: false, skippedBalance: false })
-      openedChatForStepRef.current = null
-      autoAdvancedRef.current = null
-      setStepIndex(stepIndexFor('log'))
-    } catch (error) {
-      console.error('Onboarding persona pick failed:', error)
-      toast.error(errorMessage(error))
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
   // Reopen with the same opener. ChatSheet dedupes on exact text / portrait, so
   // the persisted thread is restored without re-posting Penda's message.
   function reopenChat() {
@@ -385,7 +292,6 @@ export function OnboardingScreen() {
         assistantPortrait: personality,
         assistantSeed: buildLogOpener({
           personality,
-          goals: openerGoals,
           currency,
         }),
         onboardingSkip: {
@@ -421,7 +327,7 @@ export function OnboardingScreen() {
 
       <div className="relative flex flex-col items-center gap-2 text-center">
         <span className="rounded-full bg-card px-3 py-1 text-xs font-medium text-muted-foreground shadow-[var(--shadow-soft)] ring-1 ring-border/50">
-          {isChatStep(step) ? "Onboarding complete — let's finish setup in chat" : 'Welcome to Penda'}
+          {isChatStep(step) ? "Onboarding complete. Let's finish setup in chat" : 'Welcome to Penda'}
         </span>
         <div className="flex gap-1.5">
           {(isChatStep(step) ? CHAT_PHASE_STEPS : ONBOARDING_STEPS).map((s) => (
@@ -438,8 +344,8 @@ export function OnboardingScreen() {
           <div className="flex flex-col items-center gap-2 text-center">
             <StepHeading bold="Set up" light="your wallet" />
             <p className="text-sm text-muted-foreground">
-              Penda is your AI money companion. It logs, plans, and watches your back, all from a
-              chat. Start by naming your wallet and picking a currency.
+              Penda is your AI money companion. You talk, it logs, and it watches your back, all
+              from a chat. Start by naming your wallet and picking a currency.
             </p>
           </div>
           <div className="flex flex-col gap-1.5">
@@ -501,65 +407,8 @@ export function OnboardingScreen() {
             <Button variant="outline" onClick={goBack} className="flex-1 rounded-full">
               Back
             </Button>
-            <Button onClick={() => advanceTo('goal')} className="flex-1 rounded-full">
+            <Button onClick={() => advanceTo('log')} className="flex-1 rounded-full">
               Continue
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {step === 'goal' && (
-        <div className="relative flex flex-col gap-4 rounded-3xl bg-card p-5 shadow-[var(--shadow-card)] ring-1 ring-border/50">
-          <div className="flex flex-col items-center gap-2 text-center">
-            <StepHeading bold="What matters" light="most right now?" />
-            <p className="text-sm text-muted-foreground">
-              Tell Penda what you&apos;re working toward and it builds your starter plan around it.
-              Pick as many as apply, or continue and decide later.
-            </p>
-          </div>
-          <div className="flex flex-col gap-2">
-            {GOAL_OPTIONS.map((g) => {
-              const active = primaryGoals.includes(g.value)
-              return (
-                <button
-                  key={g.value}
-                  type="button"
-                  onClick={() => toggleGoal(g.value)}
-                  aria-pressed={active}
-                  className={cn(
-                    'flex items-start gap-3 rounded-2xl border p-3 text-left transition-colors',
-                    active ? 'border-primary bg-[var(--iris-soft)]' : 'border-border/60 bg-background',
-                  )}
-                >
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="text-sm font-medium">{g.label}</span>
-                    <span className="text-xs text-muted-foreground">{g.description}</span>
-                  </span>
-                  <span
-                    aria-hidden
-                    className={cn(
-                      'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md border transition-colors',
-                      active
-                        ? 'border-primary bg-primary text-primary-foreground'
-                        : 'border-border/70 bg-background',
-                    )}
-                  >
-                    {active && <Check className="size-3.5" strokeWidth={3} />}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={goBack} className="flex-1 rounded-full" disabled={submitting}>
-              Back
-            </Button>
-            <Button
-              onClick={() => void finishGoals()}
-              className="flex-1 rounded-full"
-              disabled={submitting}
-            >
-              {submitting ? 'Setting up…' : 'Continue'}
             </Button>
           </div>
         </div>

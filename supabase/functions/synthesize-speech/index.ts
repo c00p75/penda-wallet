@@ -5,6 +5,7 @@ import { corsHeadersFor } from '../_shared/cors.ts'
 import { checkRateLimits } from '../_shared/rateLimit.ts'
 import { PERSONALITY_VOICES, resolvePersonality } from '../_shared/personas.ts'
 import { bytesToBase64, pcmToWavBase64 } from './wav.ts'
+import { truncateForSpeech } from './speechText.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!
@@ -15,6 +16,7 @@ const ELEVENLABS_API_KEY = Deno.env.get('ELEVENLABS_API_KEY')
 const GEMINI_TTS_MODEL = 'gemini-3.1-flash-tts-preview'
 const GROQ_TTS_MODEL = 'canopylabs/orpheus-v1-english'
 const ELEVENLABS_MODEL = 'eleven_multilingual_v2'
+const PROVIDER_TIMEOUT_MS = 8_000
 
 // Same free-hero philosophy as transcribe-voice (roadmap bet 9): ungated, but
 // rate-limited since audio generation costs more than a text turn.
@@ -23,40 +25,57 @@ const SPEECH_RATE_LIMITS = {
   daily: { maxRequests: 150, windowMinutes: 60 * 24 },
 }
 
-// Keep replies speakable: caps latency/cost and avoids reading a multi-
-// paragraph tool summary aloud. Cut at the last whitespace inside the limit
-// rather than mid-word.
-const MAX_TTS_CHARS = 500
-
-function truncateForSpeech(text: string): string {
-  const trimmed = text.trim()
-  if (trimmed.length <= MAX_TTS_CHARS) return trimmed
-  const cut = trimmed.slice(0, MAX_TTS_CHARS)
-  const lastSpace = cut.lastIndexOf(' ')
-  return (lastSpace > 0 ? cut.slice(0, lastSpace) : cut).trim()
-}
-
 interface SpeechResult {
   audio: string
   mimeType: string
   provider: 'gemini' | 'groq' | 'elevenlabs'
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([
+    promise.finally(() => {
+      if (timer != null) clearTimeout(timer)
+    }),
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
+    }),
+  ])
+}
+
+function geminiPcmBase64(response: {
+  data?: unknown
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{ inlineData?: { data?: string }; inline_data?: { data?: string } }>
+    }
+  }>
+}): string {
+  const parts = response.candidates?.[0]?.content?.parts ?? []
+  for (const part of parts) {
+    const data = part.inlineData?.data ?? part.inline_data?.data
+    if (typeof data === 'string' && data) return data
+  }
+  if (typeof response.data === 'string' && response.data) return response.data
+  throw new Error('Gemini TTS returned no audio data')
+}
+
 async function synthesizeWithGemini(text: string, voiceName: string): Promise<SpeechResult> {
   const genAI = new GoogleGenAI({ apiKey: GEMINI_API_KEY })
-  const response = await genAI.models.generateContent({
-    model: GEMINI_TTS_MODEL,
-    contents: [{ role: 'user', parts: [{ text }] }],
-    config: {
-      responseModalities: [Modality.AUDIO],
-      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } },
-    },
-  })
+  const response = await withTimeout(
+    genAI.models.generateContent({
+      model: GEMINI_TTS_MODEL,
+      contents: [{ role: 'user', parts: [{ text }] }],
+      config: {
+        responseModalities: [Modality.AUDIO],
+        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } },
+      },
+    }),
+    PROVIDER_TIMEOUT_MS,
+    'Gemini TTS',
+  )
 
-  const pcmBase64 = response.data
-  if (!pcmBase64) throw new Error('Gemini TTS returned no audio data')
-
-  return { audio: pcmToWavBase64(pcmBase64), mimeType: 'audio/wav', provider: 'gemini' }
+  return { audio: pcmToWavBase64(geminiPcmBase64(response)), mimeType: 'audio/wav', provider: 'gemini' }
 }
 
 async function synthesizeWithGroq(text: string, voice: string): Promise<SpeechResult> {
@@ -66,7 +85,13 @@ async function synthesizeWithGroq(text: string, voice: string): Promise<SpeechRe
       Authorization: `Bearer ${GROQ_API_KEY}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ model: GROQ_TTS_MODEL, input: text, voice, response_format: 'wav' }),
+    body: JSON.stringify({
+      model: GROQ_TTS_MODEL,
+      input: text,
+      voice: voice.toLowerCase(),
+      response_format: 'wav',
+    }),
+    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
   })
   if (!res.ok) {
     throw new Error(`Groq TTS error ${res.status}: ${await res.text()}`)
@@ -83,6 +108,7 @@ async function synthesizeWithElevenLabs(text: string, voiceId: string): Promise<
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ text, model_id: ELEVENLABS_MODEL }),
+    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
   })
   if (!res.ok) {
     throw new Error(`ElevenLabs TTS error ${res.status}: ${await res.text()}`)
@@ -95,16 +121,18 @@ async function synthesizeSpeech(text: string, personality: string): Promise<Spee
   const resolved = resolvePersonality(personality)
   const voices = PERSONALITY_VOICES[resolved] ?? PERSONALITY_VOICES.balanced_coach!
 
-  try {
-    return await synthesizeWithGemini(text, voices.gemini)
-  } catch (error) {
-    console.error('Gemini TTS failed, falling back to Groq:', error instanceof Error ? error.message : error)
-  }
-
+  // Groq first: Orpheus is the low-latency path. Gemini TTS often stalls on
+  // preview models, which used to leave the play spinner spinning for ages.
   try {
     return await synthesizeWithGroq(text, voices.groq)
   } catch (error) {
-    console.error('Groq TTS failed:', error instanceof Error ? error.message : error)
+    console.error('Groq TTS failed, falling back to Gemini:', error instanceof Error ? error.message : error)
+  }
+
+  try {
+    return await synthesizeWithGemini(text, voices.gemini)
+  } catch (error) {
+    console.error('Gemini TTS failed:', error instanceof Error ? error.message : error)
   }
 
   if (ELEVENLABS_API_KEY) {
@@ -161,7 +189,7 @@ Deno.serve(async (req) => {
   }
 })
 
-function jsonResponse(body: unknown, cors: Record<string, string>, status = 200) {
+function jsonResponse(body: unknown, cors: Record<string, string>, status: number) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { ...cors, 'Content-Type': 'application/json' },

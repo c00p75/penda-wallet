@@ -62,12 +62,14 @@ export function useSendChatMessage(walletId: string | undefined) {
       conversationId,
       pageContext,
       uiEdits,
+      onboarding,
     }: {
       message: string
       conversationId?: string
       pageContext?: PageContext
       uiEdits?: UiEdit[]
-    }) => sendChatMessage(walletId!, message, conversationId, pageContext, uiEdits),
+      onboarding?: boolean
+    }) => sendChatMessage(walletId!, message, conversationId, pageContext, uiEdits, onboarding),
     onSuccess: (data) => invalidateAfterChatResponse(queryClient, walletId, data),
   })
 }

@@ -846,6 +846,7 @@ export function ChatSheet({
           conversationId,
           pageContext,
           uiEdits,
+          onboarding: !!onboardingSkip,
         })
         applyChatResult(result, bubbleId, text)
       } catch (fallbackError) {
@@ -886,6 +887,7 @@ export function ChatSheet({
       },
       abort.signal,
       uiEdits,
+      !!onboardingSkip,
     )
       .catch((error) => {
         if (abort.signal.aborted) return
@@ -902,6 +904,7 @@ export function ChatSheet({
     if (!trimmed || busy) return
 
     if (opts?.fromVoice) voiceTurnRef.current = true
+    else voiceTurnRef.current = false
 
     // If the user signals they're busy, stash any pending deferred asks further out.
     if (parseBusySignal(trimmed) && walletId && dueDeferred[0]) {
@@ -1627,18 +1630,20 @@ export function ChatSheet({
           </SheetHeader>
 
           {onboardingSkip && (
-            <div className="flex items-center justify-between gap-2 px-5 pb-1">
+            <div className="flex items-center justify-between gap-2 px-5 pb-2">
               <p className="text-xs text-muted-foreground">Setting up your account</p>
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 rounded-full px-3 text-xs"
                 onClick={() => {
                   onboardingSkip.onSkip()
                   onOpenChange(false)
                 }}
-                className="text-xs font-medium text-muted-foreground underline-offset-2 hover:underline"
               >
                 {onboardingSkip.label}
-              </button>
+              </Button>
             </div>
           )}
 
@@ -1661,7 +1666,7 @@ export function ChatSheet({
                   {isFirstRun
                     ? isQuick
                       ? `Let's log your first purchase. Try "spent ${sym}12 on coffee", or tell me your balance.`
-                      : `Your wallet is new. Log a purchase, share your balance, or ask me to set a simple budget.`
+                      : `Your wallet is new. Log a purchase, or share your balance.`
                     : isQuick
                       ? `Say or type a purchase like "spent ${sym}12 on coffee" and I'll log it.`
                       : pageContext?.page && pageContext.page !== 'home'
@@ -1847,6 +1852,20 @@ export function ChatSheet({
                     <span className="penda-typing-dot size-1.5 rounded-full bg-muted-foreground" />
                     <span className="penda-typing-dot size-1.5 rounded-full bg-muted-foreground" />
                   </span>
+                </div>
+              )}
+              {onboardingSkip && !busy && (
+                <div className="mr-auto flex max-w-[80%] flex-col items-start gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onboardingSkip.onSkip()
+                      onOpenChange(false)
+                    }}
+                    className="rounded-full border border-border/70 bg-card px-3.5 py-2 text-sm font-medium text-foreground shadow-[var(--shadow-soft)] ring-1 ring-border/40 transition-colors hover:bg-secondary"
+                  >
+                    {onboardingSkip.label}
+                  </button>
                 </div>
               )}
               <div ref={messagesEndRef} />

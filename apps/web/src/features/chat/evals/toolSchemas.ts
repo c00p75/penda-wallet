@@ -12,6 +12,7 @@ export const TOOL_NAMES = [
   'create_budget',
   'create_goal',
   'create_category',
+  'create_pocket',
   'create_recurring_transaction',
   'create_pact',
   'query_records',
@@ -33,6 +34,7 @@ export const STAGING_TOOLS = new Set<ToolName>([
   'create_budget',
   'create_goal',
   'create_debt',
+  'create_pocket',
   'create_recurring_transaction',
   'create_pact',
 ])
@@ -188,6 +190,19 @@ export function validateToolArgs(
       if (typeof n !== 'string') return n
       return { ok: true }
     }
+    case 'create_pocket': {
+      const n = requireString(args, 'name')
+      if (typeof n !== 'string') return n
+      const kind = requireString(args, 'kind')
+      if (typeof kind !== 'string') return kind
+      if (args.opening_balance != null) {
+        if (typeof args.opening_balance !== 'number' || !Number.isFinite(args.opening_balance)) {
+          return fail('opening_balance', 'must be number')
+        }
+        if (args.opening_balance < 0) return fail('opening_balance', 'must be >= 0')
+      }
+      return { ok: true }
+    }
     case 'create_recurring_transaction': {
       const amount = requireNumber(args, 'amount')
       if (typeof amount !== 'number') return amount
@@ -267,6 +282,23 @@ export function validateToolArgs(
       return { ok: true }
     }
     case 'set_balance': {
+      const sourcesRaw = args.sources
+      if (sourcesRaw != null) {
+        if (!Array.isArray(sourcesRaw) || sourcesRaw.length === 0) {
+          return fail('sources', 'non-empty array required')
+        }
+        for (let i = 0; i < sourcesRaw.length; i++) {
+          const item = sourcesRaw[i]
+          if (!isRecord(item)) return fail(`sources.${i}`, 'object required')
+          if (typeof item.name !== 'string' || !item.name.trim()) {
+            return fail(`sources.${i}.name`, 'required non-empty string')
+          }
+          if (typeof item.amount !== 'number' || !Number.isFinite(item.amount) || item.amount < 0) {
+            return fail(`sources.${i}.amount`, 'must be >= 0')
+          }
+        }
+        return { ok: true }
+      }
       const amount = requireNumber(args, 'amount')
       if (typeof amount !== 'number') return amount
       if (amount < 0) return fail('amount', 'must be >= 0')
@@ -403,10 +435,18 @@ export function inferPreferredTool(utterance: string): ToolName | null {
   }
   if (
     /\d/.test(u) &&
+    !/\b(goal|save for|target)\b/.test(u) &&
     (/\bmy\s+balance\s+is\b/.test(u) ||
-      /\bi\s+have\s+about\b/.test(u) ||
+      (/\bi\s+have\b/.test(u) &&
+        (/\babout\b/.test(u) ||
+          /\bin\b/.test(u) ||
+          /\bcash\b/.test(u) ||
+          /\bbalance\b/.test(u) ||
+          /\btotal\b/.test(u) ||
+          /\b(airtel|mtn|momo|zanaco|bank|mobile)\b/.test(u))) ||
       /\broughly\b/.test(u) ||
-      /\bin\s+total\b/.test(u))
+      /\bin\s+total\b/.test(u) ||
+      /\bin\s+(airtel|mtn|momo|zanaco|cash|bank|mobile)\b/.test(u))
   ) {
     return 'set_balance'
   }

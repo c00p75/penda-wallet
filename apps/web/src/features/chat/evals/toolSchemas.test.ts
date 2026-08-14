@@ -13,16 +13,17 @@ const CATS = ['Food', 'Transport', 'Income', 'Transfer']
 
 describe('tool catalog', () => {
   it('lists every chat-message tool once', () => {
-    expect(TOOL_NAMES).toHaveLength(17)
-    expect(new Set(TOOL_NAMES).size).toBe(17)
+    expect(TOOL_NAMES).toHaveLength(18)
+    expect(new Set(TOOL_NAMES).size).toBe(18)
   })
 
-  it('only stages update/delete/set_balance', () => {
+  it('only stages update/delete/set_balance and staged creates', () => {
     expect([...STAGING_TOOLS].sort()).toEqual([
       'create_budget',
       'create_debt',
       'create_goal',
       'create_pact',
+      'create_pocket',
       'create_recurring_transaction',
       'delete_record',
       'set_balance',
@@ -53,6 +54,17 @@ describe('validateToolArgs happy paths', () => {
       { type: 'income', amount: 500, category: 'Income', merchant: 'Payroll', transaction_date: '2026-07-01' },
     ],
     ['set_balance', { amount: 1200 }],
+    [
+      'set_balance',
+      {
+        sources: [
+          { name: 'Airtel Money', amount: 134, kind: 'Mobile money' },
+          { name: 'Zanaco Bank Account', amount: 577, kind: 'Bank' },
+          { name: 'Cash', amount: 7, kind: 'Cash' },
+        ],
+      },
+    ],
+    ['create_pocket', { name: 'Airtel Money', kind: 'Mobile money', opening_balance: 134 }],
     ['create_debt', { name: 'Loan from Amara', direction: 'i_owe', amount: 200 }],
     [
       'log_borrowed_or_lent_money',
@@ -98,6 +110,8 @@ describe('validateToolArgs reject corpus', () => {
     ['create_transaction', { type: 'expense', amount: 1, category: 'Unknown', transaction_date: '2026-07-14' }, 'category'],
     ['create_transaction', { type: 'expense', amount: 1, category: 'Food', transaction_date: '14/07/2026' }, 'transaction_date'],
     ['set_balance', { amount: -5 }, 'amount'],
+    ['set_balance', { sources: [] }, 'sources'],
+    ['create_pocket', { name: '', kind: 'Cash' }, 'name'],
     ['create_debt', { name: '', direction: 'i_owe', amount: 10 }, 'name'],
     ['create_debt', { name: 'X', direction: 'they_owe', amount: 10 }, 'direction'],
     ['log_debt_payment', { amount: 200 }, 'id'],
@@ -181,6 +195,7 @@ describe('inferPreferredTool utterance goldens', () => {
     ['My balance is K1200', 'set_balance'],
     ['I have about 350 in mobile money', 'set_balance'],
     ['Roughly 5k in total', 'set_balance'],
+    ['I have K134 in Airtel Money, K577 in Zanaco Bamk Account. Snf K7 cash', 'set_balance'],
     ['Rename my emergency fund goal', 'update_record'],
     ['Delete that lunch transaction', 'delete_record'],
     ['Remember that I freelance on Fridays', 'save_memory'],

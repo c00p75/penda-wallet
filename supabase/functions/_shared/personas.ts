@@ -69,12 +69,14 @@ export const PERSONALITY_NAMES: Record<string, string> = {
  * Per-persona TTS voice, one entry per active persona (legacy keys always
  * resolve to one of these six via resolvePersonality, so no separate legacy
  * entries are needed). Keyed by provider so synthesize-speech's fallback
- * chain (Gemini -> Groq -> ElevenLabs) can pick a matching voice at each tier.
+ * chain (Groq -> Gemini -> ElevenLabs) can pick a matching voice at each tier.
  *
  * Gemini voice characteristics per Google's docs: Fenrir=excitable,
  * Sulafat=warm, Charon=informative, Gacrux=mature, Orus=firm, Puck=upbeat.
  * Groq/Orpheus (canopylabs/orpheus-v1-english) only ships six English voices
- * total, so this happens to be a clean 1:1 map with no doubling up.
+ * total, so this happens to be a clean 1:1 map with no doubling up. Groq's API
+ * expects lowercase voice ids (austin, troy); synthesize-speech lowercases them.
+ * Fallback chain is Groq (fast) -> Gemini -> ElevenLabs.
  * ElevenLabs voice IDs are well-known premade defaults, placeholders until
  * ELEVENLABS_API_KEY is actually configured (that tier is a no-op until then).
  */

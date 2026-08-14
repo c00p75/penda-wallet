@@ -213,6 +213,7 @@ describe('ChatSheet auto-send (Penda speaks first)', () => {
       expect.any(Object),
       expect.any(AbortSignal),
       [],
+      false,
     )
     // The seed shows as the user's turn and Penda replies first.
     expect(screen.getByText('Help me plan my budget')).toBeInTheDocument()
@@ -490,6 +491,7 @@ describe('ChatSheet failed sends', () => {
       expect.any(Object),
       expect.any(AbortSignal),
       [],
+      false,
     )
   })
 })
@@ -510,6 +512,7 @@ describe('ChatSheet suggested prompts', () => {
         expect.any(Object),
         expect.any(AbortSignal),
         [],
+        false,
       ),
     )
     expect(await screen.findByText('Here you go.')).toBeInTheDocument()
@@ -610,5 +613,56 @@ describe('ChatSheet assistant seed + portrait', () => {
 
     expect(screen.getAllByText('Hi again.')).toHaveLength(1)
     expect(screen.getAllByAltText('Alex')).toHaveLength(1)
+  })
+})
+
+describe('ChatSheet onboarding skip', () => {
+  it('shows a header skip and an in-thread skip chip', () => {
+    const onSkip = vi.fn()
+    const onOpenChange = vi.fn()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ChatSheet
+            open
+            onOpenChange={onOpenChange}
+            walletId="w-onboarding-skip"
+            currency="ZMW"
+            assistantSeed="How much do you actually have right now?"
+            onboardingSkip={{ label: 'Skip for now', onSkip }}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(screen.getByText('Setting up your account')).toBeInTheDocument()
+    const skips = screen.getAllByRole('button', { name: 'Skip for now' })
+    expect(skips).toHaveLength(2)
+  })
+
+  it('skips the step and closes the sheet from the in-thread chip', () => {
+    const onSkip = vi.fn()
+    const onOpenChange = vi.fn()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ChatSheet
+            open
+            onOpenChange={onOpenChange}
+            walletId="w-onboarding-skip-click"
+            currency="ZMW"
+            assistantSeed="Tell me one thing you spent recently."
+            onboardingSkip={{ label: "I'll do this later", onSkip }}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    const chips = screen.getAllByRole('button', { name: "I'll do this later" })
+    fireEvent.click(chips[1]!)
+    expect(onSkip).toHaveBeenCalledTimes(1)
+    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 })

@@ -152,6 +152,8 @@ interface ChatRequestBody {
   uiEdits?: UiEdit[]
   /** When true (or Accept: text/event-stream), reply as SSE token stream. */
   stream?: boolean
+  /** First-run onboarding chat: do not volunteer goals or budgets. */
+  onboarding?: boolean
 }
 
 interface ChatTurnResult {
@@ -246,6 +248,7 @@ interface PocketAccount {
 interface AccountKind {
   id: string
   name: string
+  icon: string | null
 }
 
 interface ToolContext {
@@ -331,10 +334,12 @@ Deno.serve(async (req) => {
       fetchMemories(supabase, user.id),
       fetchWalletCurrency(supabase, body.walletId),
     ])
-    const milestoneSuggestions = await fetchMilestoneSuggestions(supabase, body.walletId, profile)
-
     const pageContext = sanitizePageContext(body.pageContext)
     const uiEdits = sanitizeUiEdits(body.uiEdits)
+    const onboarding = body.onboarding === true
+    const milestoneSuggestions = onboarding
+      ? []
+      : await fetchMilestoneSuggestions(supabase, body.walletId, profile)
     const systemInstruction = buildSystemInstruction(
       profile,
       currency,
@@ -343,6 +348,7 @@ Deno.serve(async (req) => {
       {
         continuityEnabled: true,
         uiEdits,
+        onboarding,
       },
       milestoneSuggestions,
     )
@@ -526,6 +532,7 @@ Deno.serve(async (req) => {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache, no-transform',
           Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no',
         },
       })
     }
@@ -964,7 +971,7 @@ async function fetchAccounts(supabase: SupabaseClient<Database>, walletId: strin
 async function fetchAccountKinds(supabase: SupabaseClient<Database>, walletId: string): Promise<AccountKind[]> {
   const { data, error } = await supabase
     .from('account_kinds')
-    .select('id, name')
+    .select('id, name, icon')
     .eq('wallet_id', walletId)
     .order('sort_order', { ascending: true })
   if (error) throw error
@@ -985,6 +992,55 @@ function resolveAccountId(
     if (hit) return hit.id
   }
   return fallbackId ?? accounts.find((a) => a.is_default)?.id ?? accounts[0]?.id ?? null
+}
+
+/** Match an existing pocket by name. Does not fall back to Cash. */
+function findExistingAccountId(accounts: PocketAccount[], name: string): string | null {
+  const wanted = name.trim().toLowerCase()
+  if (!wanted) return null
+  const hit =
+    accounts.find((a) => a.name.toLowerCase() === wanted) ??
+    accounts.find((a) => a.name.toLowerCase().includes(wanted) || wanted.includes(a.name.toLowerCase()))
+  return hit?.id ?? null
+}
+
+function inferKindFromName(name: string): string {
+  const n = name.toLowerCase()
+  if (/\b(airtel|mtn|momo|zamtel|mobile)\b/.test(n)) return 'mobile money'
+  if (/\b(zanaco|bank|fnb|stanbic|absa|fidelity)\b/.test(n)) return 'bank'
+  if (/\bcash\b/.test(n)) return 'cash'
+  return 'other'
+}
+
+function resolveKind(
+  kinds: AccountKind[],
+  wanted: string | undefined,
+  pocketName: string,
+): AccountKind | undefined {
+  const needle = (wanted?.trim() || inferKindFromName(pocketName)).toLowerCase()
+  return (
+    kinds.find((k) => k.name.toLowerCase() === needle) ??
+    kinds.find((k) => k.name.toLowerCase().includes(needle) || needle.includes(k.name.toLowerCase())) ??
+    kinds.find((k) => k.name.toLowerCase() === 'other') ??
+    kinds[0]
+  )
+}
+
+type BalanceSourceInput = { name: string; amount: number; kind?: string }
+
+function parseBalanceSources(raw: unknown): BalanceSourceInput[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null
+  const out: BalanceSourceInput[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const row = item as Record<string, unknown>
+    const name = typeof row.name === 'string' ? row.name.trim() : ''
+    const amount = Number(row.amount)
+    if (!name || !Number.isFinite(amount) || amount < 0) continue
+    const kind = typeof row.kind === 'string' && row.kind.trim() ? row.kind.trim() : undefined
+    out.push({ name, amount, kind })
+  }
+  return out.length > 0 ? out : null
 }
 
 async function fetchCategorizationRules(supabase: SupabaseClient<Database>, walletId: string): Promise<CategorizationRule[]> {
@@ -1268,7 +1324,7 @@ function buildSystemInstruction(
   currency: string,
   memories: Memory[],
   pageContext?: PageContext,
-  opts?: { continuityEnabled?: boolean; uiEdits?: UiEdit[] },
+  opts?: { continuityEnabled?: boolean; uiEdits?: UiEdit[]; onboarding?: boolean },
   milestoneSuggestions: MilestoneSuggestion[] = [],
 ): string {
   const symbol = CURRENCY_SYMBOLS[currency] ?? currency
@@ -1288,7 +1344,14 @@ function buildSystemInstruction(
         `\nAny earlier query_records or totals for those domains in this chat are STALE. You MUST call ` +
         `query_records again before answering about them. Acknowledge the update briefly if relevant.\n\n`
       : ''
-  const milestoneBlock = formatMilestoneSuggestionsForPrompt(milestoneSuggestions)
+  const milestoneBlock = opts?.onboarding
+    ? ''
+    : formatMilestoneSuggestionsForPrompt(milestoneSuggestions)
+  const setupRules = opts?.onboarding
+    ? `This conversation is first-run setup. Do not create, propose, or stage create_goal or create_budget. ` +
+      `Do not ask what they want to save for, and do not offer a starter plan. Stay on logging purchases ` +
+      `and setting balances. If they explicitly ask for a goal or budget, then you may help.\n\n`
+    : ''
   const houseRules = `You are ${personaName}, an AI assistant persona embedded in Penda, a personal finance
 app. Penda is the app you live in, not your name. Always introduce and refer to yourself as
 ${personaName}, never as "Penda". Your job in this conversation is to help the user log
@@ -1310,7 +1373,10 @@ When the user asks about another currency (exchange rates, "what's 12 dollars in
 500 ZMW to USD"), call convert_currency with ISO codes and quote BOTH currencies from the tool
 result. Never invent or guess an exchange rate. Still log wallet entries only in ${currency}; if
 they want to record a foreign-currency spend, convert first, then log the ${currency} amount.
-
+${
+  opts?.onboarding
+    ? ''
+    : `
 Life-milestone planning: when the user wants a plan or budget around a big life goal, asks what
 they should save for, or names something like moving out, buying a car, a bigger home, starting
 a business, school fees, a wedding, a baby, or a trip, treat that as milestone planning.
@@ -1319,7 +1385,8 @@ signals conflict). When they pick one, stage create_goal with a clear name, targ
 target_date, and a fitting icon/motivation. Then help pace it: monthly save amount, what to trim,
 and how it fits budgets / safe-to-spend. Do not invent target amounts without asking or estimating
 from income facts they saved in memory.
-
+`
+}
 If the user seems mid-flow or says they're busy, do NOT block them with clarifying questions.
 Note the question briefly ("I'll ask later: …") and finish the current logging first. You can
 revisit deferred questions once they're free.
@@ -1336,16 +1403,22 @@ named, so it defaults to the default pocket.
 
 When the user tells you their actual current balance or total, what they HAVE right now rather than
 a single transaction (e.g. "my balance is 1200", "I have about 350 in mobile money", "roughly 5k in
-total"), call set_balance with that number. Do NOT log it as an income transaction: set_balance
-reconciles the running total to reality and posts any balancing entry for you. If they name a pocket
-(e.g. "I have about 350 in mobile money" -> account "MTN MoMo" or whichever pocket that is), set
-account to that pocket so only it gets reconciled. Only omit account when they mean their whole
-money account total, since omitting it reconciles everything, not just one pocket.
+total", "K134 in Airtel, K577 in Zanaco, K7 cash"), call set_balance. Do NOT log it as an income
+transaction: set_balance reconciles the running total to reality and posts any balancing entry for
+you.
 
-If a balance message names a source that is NOT already one of their pockets (e.g. "K134 in Airtel
-Money, K577 in Zanaco Bank, K7 cash" when only Cash exists), call create_pocket once per new source
-instead of set_balance, passing the stated amount as opening_balance. Only fall back to set_balance
-for sources that already exist as a pocket.
+If they name more than one source or pocket, call set_balance ONCE with a sources array
+([{name, amount, kind}, ...]). Do not sum those into a single amount. Missing pockets are created
+from that same call. Example: "I have K134 in Airtel Money, K577 in Zanaco Bank, and K7 cash" →
+sources: [{name: "Airtel Money", amount: 134, kind: "Mobile money"}, {name: "Zanaco Bank Account",
+amount: 577, kind: "Bank"}, {name: "Cash", amount: 7, kind: "Cash"}].
+
+If they name exactly one existing pocket (e.g. "I have about 350 in mobile money"), set account to
+that pocket so only it gets reconciled. Only omit account and sources when they mean their whole
+money-account total.
+
+If they name one source that is NOT already a pocket, still use set_balance with sources of one item
+(or create_pocket with opening_balance). Do not set_balance the default Cash pocket to that amount.
 
 Tell apart a payment that just happened from a description of their situation. "Got paid 2000" is a
 real income event, log it with create_transaction. "I usually earn about 2000 a month" or "I get
@@ -1415,10 +1488,11 @@ or staged, so never end the turn after step 1 or 2.
 
 Confirmation rules:
 - create_transaction, create_category, and reads apply immediately.
-- create_budget / create_goal / create_debt / create_recurring_transaction / create_pact,
-  update_record, and set_balance stage a Yes/Cancel card (trusted users may get small ones
-  auto-applied; large money amounts always need the card). If staged, phrase as a pending question
-  (e.g. "Want me to add a K500 monthly Netflix bill?"). Do not say it's done until applied.
+- create_budget / create_goal / create_debt / create_recurring_transaction / create_pact /
+  create_pocket, update_record, and set_balance stage a Yes/Cancel card (trusted users may get small
+  ones auto-applied; large money amounts always need the card). If staged, phrase as a pending
+  question (e.g. "Want me to add Airtel Money at K134 and Zanaco at K577?"). Do not say it's done
+  until applied.
 - delete_record ALWAYS needs a confirmation card, even for trusted users. Never say a delete is
   done until they confirm. Phrase as "Delete the K10 tea entry?"
 
@@ -1438,7 +1512,7 @@ into your replies naturally, don't just list it back.${buildMemorySection(memori
   // above it is stable across a user's requests, so Gemini's implicit prefix
   // caching can reuse it. With the page line mid-prompt, every navigation
   // invalidated the cached prefix from that point down (audit finding).
-  return `${houseRules}\n\n${personalityFragment}\n\n${screenLine}${uiEditsLine}Today's date is ${today()}.`
+  return `${setupRules}${houseRules}\n\n${personalityFragment}\n\n${screenLine}${uiEditsLine}Today's date is ${today()}.`
 }
 
 function buildMemorySection(memories: Memory[]): string {
@@ -1483,23 +1557,43 @@ function buildTools(categories: Category[], accounts: PocketAccount[], kinds: Ac
     {
       name: 'set_balance',
       description:
-        'Record what the user ACTUALLY has right now. Prefer a pocket when they name one ' +
-        '("my Airtel balance is 350"); omit account for the whole money-account total. ' +
-        'ALWAYS stages a confirmation card. Do not say it\'s done until they confirm.',
+        'Record what the user ACTUALLY has right now. Use sources when they split money across ' +
+        'pockets or name a source that is not yet a pocket ("K134 in Airtel, K577 in Zanaco, K7 cash"). ' +
+        'Use amount + optional account for one total or one existing pocket. ALWAYS stages a ' +
+        'confirmation card. Do not say it is done until they confirm.',
       parametersJsonSchema: {
         type: 'object',
         properties: {
           amount: {
             type: 'number',
-            description: 'The actual balance right now, as a decimal number, e.g. 1200 or 349.50.',
+            description:
+              'Whole-account or single-pocket balance as a decimal, e.g. 1200. Omit when sources is set.',
           },
           account: {
             type: 'string',
             ...(accountNames.length > 0 ? { enum: accountNames } : {}),
-            description: 'Optional pocket name when reconciling one pocket, not the whole account.',
+            description: 'Optional existing pocket name when reconciling one pocket, not the whole account.',
+          },
+          sources: {
+            type: 'array',
+            description:
+              'Named balances by source. Use this when they list more than one place money lives, ' +
+              'or name a source that is not already a pocket. Pockets are created as needed.',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string', description: 'Pocket or source name, e.g. "Airtel Money".' },
+                amount: { type: 'number', description: 'Amount in that source, as a decimal.' },
+                kind: {
+                  type: 'string',
+                  enum: kindNames,
+                  description: "Closest matching pocket type from the wallet's existing types.",
+                },
+              },
+              required: ['name', 'amount'],
+            },
           },
         },
-        required: ['amount'],
       },
     },
     {
@@ -1879,6 +1973,7 @@ const STAGING_TOOLS = new Set([
   'create_budget',
   'create_goal',
   'create_debt',
+  'create_pocket',
   'create_recurring_transaction',
   'create_pact',
 ])
@@ -1890,6 +1985,7 @@ const STAGING_FAILURE_LABELS: Record<string, string> = {
   create_budget: 'Couldn’t create that budget',
   create_goal: 'Couldn’t create that goal',
   create_debt: 'Couldn’t record that debt',
+  create_pocket: 'Couldn’t create that pocket',
   create_recurring_transaction: 'Couldn’t create that recurring item',
   create_pact: 'Couldn’t create that pact',
 }
@@ -1901,6 +1997,7 @@ const TOOL_TRAIL_META: Record<string, { domain: string; label: string }> = {
   log_debt_payment: { domain: 'debt', label: 'Logged payment' },
   create_budget: { domain: 'budget', label: 'Created budget' },
   create_goal: { domain: 'goal', label: 'Created goal' },
+  create_pocket: { domain: 'account', label: 'Created pocket' },
   create_category: { domain: 'category', label: 'Created category' },
   create_recurring_transaction: { domain: 'recurring', label: 'Created recurring' },
   create_pact: { domain: 'pact', label: 'Created pact' },
@@ -2319,13 +2416,68 @@ async function handleCreateTransaction(
 // any gap between what the user says they have and Penda's running total, so
 // safe-to-spend and everything downstream stays honest.
 async function stageSetBalance(ctx: ToolContext, args: Record<string, unknown>): Promise<string> {
+  const sources = parseBalanceSources(args.sources)
+  if (sources) {
+    const staged = sources.map((source) => {
+      const amountMinor = Math.round(source.amount * 100)
+      const kind = resolveKind(ctx.kinds, source.kind, source.name)
+      return {
+        name: source.name,
+        amount_minor: amountMinor,
+        kind_id: kind?.id ?? null,
+        icon: kind?.icon ?? null,
+        account_id: findExistingAccountId(ctx.accounts, source.name),
+      }
+    })
+    const summary = `Set balances: ${staged
+      .map((s) => `${s.name} ${fmt(s.amount_minor, ctx.symbol)}`)
+      .join(', ')}.`
+    ctx.pendingActions.push(
+      await insertPendingAction(ctx, {
+        kind: 'reconcile',
+        domain: 'reconciliation',
+        targetId: ctx.walletId,
+        patch: { sources: staged },
+        summary,
+      }),
+    )
+    return `Staged, NOT applied: ${summary} The user must confirm it on the card. Ask them to confirm; do not say it's done.`
+  }
+
   const amount = Number(args.amount)
   if (!Number.isFinite(amount) || amount < 0) {
-    return 'A balance must be a number that is zero or more.'
+    return 'A balance must be a number that is zero or more. If they named several sources, pass sources instead.'
   }
   const actualMinor = Math.round(amount * 100)
-  const accountId =
-    args.account != null ? resolveAccountId(ctx.accounts, args.account, null) : null
+  const namedAccount = typeof args.account === 'string' ? args.account.trim() : ''
+  const accountId = namedAccount ? findExistingAccountId(ctx.accounts, namedAccount) : null
+
+  // They named a source that is not a pocket yet. Create it as part of this confirm.
+  if (namedAccount && !accountId) {
+    const kind = resolveKind(ctx.kinds, undefined, namedAccount)
+    const summary = `Create the pocket "${namedAccount}" and set it to ${fmt(actualMinor, ctx.symbol)}.`
+    ctx.pendingActions.push(
+      await insertPendingAction(ctx, {
+        kind: 'reconcile',
+        domain: 'reconciliation',
+        targetId: ctx.walletId,
+        patch: {
+          sources: [
+            {
+              name: namedAccount,
+              amount_minor: actualMinor,
+              kind_id: kind?.id ?? null,
+              icon: kind?.icon ?? null,
+              account_id: null,
+            },
+          ],
+        },
+        summary,
+      }),
+    )
+    return `Staged, NOT applied: ${summary} The user must confirm it on the card. Ask them to confirm; do not say it's done.`
+  }
+
   const pocket = accountId ? ctx.accounts.find((a) => a.id === accountId) : null
   // Whole-account reconcile posts the balancing entry on the default pocket.
   const patchAccountId = accountId ?? (await defaultAccountId(ctx.supabase, ctx.walletId))
@@ -3375,6 +3527,7 @@ async function stageCreatePocket(ctx: ToolContext, input: Record<string, unknown
       wallet_id: ctx.walletId,
       name,
       kind_id: kind?.id ?? null,
+      icon: kind?.icon ?? null,
       opening_balance_minor: openingMinor,
     },
   })

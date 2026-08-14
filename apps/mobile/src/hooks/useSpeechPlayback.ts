@@ -3,6 +3,15 @@ import { Audio } from 'expo-av';
 import { File, Paths } from 'expo-file-system';
 import { synthesizeSpeech } from '@/src/api/chat';
 
+const SPEECH_CLIENT_TIMEOUT_MS = 12_000;
+
+function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === 'AbortError') ||
+    (error instanceof Error && error.name === 'AbortError')
+  );
+}
+
 /**
  * Speaks an assistant reply aloud, one persona voice per message. expo-av's
  * Sound can't reliably play base64 data URIs across both platforms, so the
@@ -13,13 +22,19 @@ import { synthesizeSpeech } from '@/src/api/chat';
 export function useSpeechPlayback() {
   const soundRef = useRef<Audio.Sound | null>(null);
   const cacheRef = useRef<Map<string, string>>(new Map()); // messageId -> file uri
+  const abortRef = useRef<AbortController | null>(null);
+  const requestIdRef = useRef(0);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [loadingId, setLoadingId] = useState<string | null>(null);
 
   const stop = useCallback(async () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    requestIdRef.current += 1;
     const sound = soundRef.current;
     soundRef.current = null;
     setSpeakingId(null);
+    setLoadingId(null);
     if (sound) {
       try {
         await sound.stopAsync();
@@ -50,21 +65,32 @@ export function useSpeechPlayback() {
 
       let fileUri = cacheRef.current.get(messageId);
       if (!fileUri) {
+        const abort = new AbortController();
+        abortRef.current = abort;
+        const requestId = requestIdRef.current;
+        const timer = setTimeout(() => abort.abort(), SPEECH_CLIENT_TIMEOUT_MS);
         setLoadingId(messageId);
         try {
-          const { audio, mimeType } = await synthesizeSpeech(text, personality);
+          const { audio, mimeType } = await synthesizeSpeech(text, personality, abort.signal);
+          if (requestId !== requestIdRef.current || abort.signal.aborted) return;
           const ext = mimeType.includes('mpeg') ? 'mp3' : 'wav';
           const file = new File(Paths.cache, `penda-speech-${messageId}.${ext}`);
           file.write(audio, { encoding: 'base64' });
           fileUri = file.uri;
           cacheRef.current.set(messageId, fileUri);
         } catch (error) {
+          if (isAbortError(error) || requestId !== requestIdRef.current) return;
           console.error('Speech synthesis failed:', error instanceof Error ? error.message : error);
           return;
         } finally {
-          setLoadingId((id) => (id === messageId ? null : id));
+          clearTimeout(timer);
+          if (requestId === requestIdRef.current) {
+            setLoadingId((id) => (id === messageId ? null : id));
+          }
         }
       }
+
+      if (!fileUri) return;
 
       // Recording leaves the session in record mode; flip back so playback
       // reliably comes out the speaker instead of staying silent.
