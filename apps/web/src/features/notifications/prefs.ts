@@ -10,6 +10,8 @@ export type NotificationPrefs = {
   updates: boolean
   morning_minute: boolean
   annual_recap: boolean
+  /** Soft "we miss you" push when the user has been inactive for a few days. */
+  re_engagement: boolean
 }
 
 export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
@@ -20,6 +22,7 @@ export const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
   updates: true,
   morning_minute: true,
   annual_recap: true,
+  re_engagement: true,
 }
 
 const KIND_TO_PREF: Record<NotificationKind, keyof NotificationPrefs> = {
@@ -41,6 +44,7 @@ export function normalizeNotificationPrefs(raw: unknown): NotificationPrefs {
     updates: obj.updates !== false,
     morning_minute: obj.morning_minute !== false,
     annual_recap: obj.annual_recap !== false,
+    re_engagement: obj.re_engagement !== false,
   }
 }
 

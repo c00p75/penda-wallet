@@ -41,3 +41,13 @@ export async function updateProfile(userId: string, input: ProfileInput): Promis
   if (error) throw error;
   return normalizeProfile(data as Record<string, unknown>);
 }
+
+/**
+ * Update the server-side last_active_at so the re-engagement cron leaves the
+ * user alone while they're using the app. The RPC self-throttles to a
+ * 15-minute interval, so it's safe to call on every foreground return.
+ */
+export async function bumpLastActive(): Promise<void> {
+  const { error } = await supabase.rpc('bump_last_active');
+  if (error) throw error;
+}
