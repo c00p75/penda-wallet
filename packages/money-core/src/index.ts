@@ -56,3 +56,7 @@ export {
   type BalanceTxLike,
   type AccountBalanceRow,
 } from './accountBalance'
+export {
+  shouldShowCreateMoneyAccountLite,
+  shouldShowFirstRunOnboarding,
+} from './onboardingGate'

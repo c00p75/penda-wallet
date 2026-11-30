@@ -12,7 +12,6 @@ import { useProfile, useUpdateProfile } from '@/features/profile/hooks'
 import {
   clearWalkthrough,
   finalizeWalkthroughChecklist,
-  isWalkthroughActive,
   loadWalkthrough,
   saveWalkthrough,
   type WalkthroughState,
@@ -67,7 +66,7 @@ function errorMessage(error: unknown): string {
     if (typeof o.details === 'string' && o.details) return o.details
     if (typeof o.hint === 'string' && o.hint) return o.hint
   }
-  return 'Could not finish setting up your wallet.'
+  return 'Could not finish setting up your money account.'
 }
 
 export function OnboardingScreen() {
@@ -85,8 +84,8 @@ export function OnboardingScreen() {
   const [stepIndex, setStepIndex] = useState(0)
   const step: Step = STEPS[stepIndex]
 
-  const [name, setName] = useState('My Wallet')
-  const [currency, setCurrency] = useState('USD')
+  const [name, setName] = useState('Personal')
+  const [currency, setCurrency] = useState('ZMW')
   const [walletId, setWalletId] = useState<string | null>(null)
 
   const personality = resolveAiPersonality(profile?.ai_personality)
@@ -109,17 +108,23 @@ export function OnboardingScreen() {
   const [addPocketOpen, setAddPocketOpen] = useState(false)
   const hasLogged = transactions.length > 0
 
-  // Resume interactive walkthrough after refresh / remount once a wallet exists.
+  // Resume after refresh, another browser, or a start on mobile: a money
+  // account already exists and first-run is still open.
   useEffect(() => {
     if (resumed || !currentWallet) return
-    if (!isWalkthroughActive(currentWallet.id)) return
-    const saved = loadWalkthrough(currentWallet.id)
-    if (!saved || saved.phase === 'done') return
-    if (saved.phase !== 'pockets' && saved.phase !== 'log' && saved.phase !== 'balance') return
     setWalletId(currentWallet.id)
     setCurrency(currentWallet.base_currency)
-    setWalkthrough(saved)
-    setStepIndex(stepIndexFor(saved.phase))
+    setName(currentWallet.name)
+    const saved = loadWalkthrough(currentWallet.id)
+    if (saved && saved.phase !== 'done' && (saved.phase === 'pockets' || saved.phase === 'log' || saved.phase === 'balance')) {
+      setWalkthrough(saved)
+      setStepIndex(stepIndexFor(saved.phase))
+    } else {
+      const next: WalkthroughState = { phase: 'pockets', skippedLog: false, skippedBalance: false }
+      saveWalkthrough(currentWallet.id, next)
+      setWalkthrough(next)
+      setStepIndex(stepIndexFor('pockets'))
+    }
     setWalkthroughActive(true)
     setResumed(true)
   }, [currentWallet, resumed, setWalkthroughActive])
@@ -256,7 +261,7 @@ export function OnboardingScreen() {
     setSubmitting(true)
     try {
       const wallet = await createWallet.mutateAsync({
-        name: name.trim() || 'My Wallet',
+        name: name.trim() || 'Personal',
         baseCurrency: currency,
       })
 
@@ -342,20 +347,20 @@ export function OnboardingScreen() {
       {step === 'wallet' && (
         <div className="relative flex flex-col gap-4 rounded-3xl bg-card p-5 shadow-[var(--shadow-card)] ring-1 ring-border/50">
           <div className="flex flex-col items-center gap-2 text-center">
-            <StepHeading bold="Set up" light="your wallet" />
+            <StepHeading bold="Set up" light="your money account" />
             <p className="text-sm text-muted-foreground">
               Penda is your AI money companion. You talk, it logs, and it watches your back, all
-              from a chat. Start by naming your wallet and picking a currency.
+              from a chat. Start by naming your money account and picking a currency.
             </p>
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="onboarding-wallet-name">Wallet name</Label>
+            <Label htmlFor="onboarding-account-name">Money account name</Label>
             <Input
-              id="onboarding-wallet-name"
+              id="onboarding-account-name"
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="My Wallet"
+              placeholder="Personal"
               className="rounded-2xl"
             />
           </div>

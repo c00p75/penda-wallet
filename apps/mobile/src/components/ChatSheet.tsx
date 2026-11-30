@@ -29,6 +29,7 @@ import {
   assistantAskedQuestion,
   shouldContinueListening,
 } from '@/src/lib/voiceConversation';
+import { shouldPrefetchSpeech } from '@/src/lib/speechPrefetch';
 
 interface ChatSheetProps {
   walletId: string;
@@ -208,6 +209,8 @@ export function ChatSheet({ walletId, currency, onClose }: ChatSheetProps) {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
+      let streamed = '';
+      let speechPrepared = false;
 
       try {
         await sendChatMessageStream(
@@ -217,10 +220,20 @@ export function ChatSheet({ walletId, currency, onClose }: ChatSheetProps) {
           {
             onMeta: ({ conversationId: cid }) => setConversationId(cid),
             onToken: ({ text: token }) => {
+              streamed += token;
               appendToken(assistantId, token);
               scrollToEnd();
+              if (voiceTurnRef.current && !speechPrepared && shouldPrefetchSpeech(streamed)) {
+                speechPrepared = true;
+                void speech.prepare(assistantId, streamed, profile?.ai_personality ?? 'balanced_coach');
+              }
             },
             onReset: () => {
+              streamed = '';
+              if (speechPrepared) {
+                speechPrepared = false;
+                void speech.stop();
+              }
               setMessages((prev) =>
                 prev.map((m) => (m.id === assistantId ? { ...m, text: '' } : m)),
               );

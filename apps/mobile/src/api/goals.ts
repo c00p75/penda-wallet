@@ -1,5 +1,5 @@
 import { supabase } from '@/src/lib/supabase';
-import type { SavingsGoal, SavingsGoalInput } from '@/src/api/types';
+import type { SavingsContribution, SavingsGoal, SavingsGoalInput } from '@/src/api/types';
 
 export async function fetchSavingsGoals(walletId: string): Promise<SavingsGoal[]> {
   const { data, error } = await supabase
@@ -68,4 +68,20 @@ export async function archiveSavingsGoal(id: string): Promise<void> {
 export async function unarchiveSavingsGoal(id: string): Promise<void> {
   const { error } = await supabase.from('savings_goals').update({ archived_at: null }).eq('id', id);
   if (error) throw error;
+}
+
+export async function fetchSavingsGoal(id: string): Promise<SavingsGoal> {
+  const { data, error } = await supabase.from('savings_goals').select('*').eq('id', id).single();
+  if (error) throw error;
+  return data as SavingsGoal;
+}
+
+export async function fetchContributions(goalId: string): Promise<SavingsContribution[]> {
+  const { data, error } = await supabase
+    .from('savings_contributions')
+    .select('*')
+    .eq('goal_id', goalId)
+    .order('contributed_date', { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as SavingsContribution[];
 }

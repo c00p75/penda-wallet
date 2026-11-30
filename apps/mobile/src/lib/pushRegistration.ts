@@ -86,7 +86,17 @@ export async function registerForExpoPush(userId: string): Promise<
     );
     if (error) return { ok: false, reason: 'error', message: error.message };
 
-    await supabase.from('profiles').update({ notification_opt_in: true }).eq('id', userId);
+    const timezone = (() => {
+      try {
+        return Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+      } catch {
+        return null;
+      }
+    })();
+    await supabase
+      .from('profiles')
+      .update({ notification_opt_in: true, ...(timezone ? { timezone } : {}) })
+      .eq('id', userId);
 
     return { ok: true, token, platform };
   } catch (error) {

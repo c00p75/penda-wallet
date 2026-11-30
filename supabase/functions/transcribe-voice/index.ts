@@ -7,7 +7,8 @@ const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
 const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!
 const GROQ_API_KEY = Deno.env.get('GROQ_API_KEY')!
 
-const GROQ_WHISPER_MODEL = 'whisper-large-v3'
+const GROQ_WHISPER_MODEL = 'whisper-large-v3-turbo'
+const TRANSCRIBE_TIMEOUT_MS = 12_000
 
 // Voice is free/ungated (below), so this is the only cost guard on it,
 // looser than chat's since a single utterance is cheap, but still bounded.
@@ -100,6 +101,7 @@ Deno.serve(async (req) => {
       method: 'POST',
       headers: { Authorization: `Bearer ${GROQ_API_KEY}` },
       body: groqForm,
+      signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
     })
 
     if (!res.ok) {

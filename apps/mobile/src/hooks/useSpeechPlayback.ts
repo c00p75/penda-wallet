@@ -12,6 +12,10 @@ function isAbortError(error: unknown): boolean {
   );
 }
 
+function extensionFor(mimeType: string): string {
+  return mimeType.includes('mpeg') || mimeType.includes('mp3') ? 'mp3' : 'wav';
+}
+
 /**
  * Speaks an assistant reply aloud, one persona voice per message. expo-av's
  * Sound can't reliably play base64 data URIs across both platforms, so the
@@ -22,8 +26,10 @@ function isAbortError(error: unknown): boolean {
 export function useSpeechPlayback() {
   const soundRef = useRef<Audio.Sound | null>(null);
   const cacheRef = useRef<Map<string, string>>(new Map()); // messageId -> file uri
+  const inflightRef = useRef<Map<string, Promise<string | null>>>(new Map());
   const abortRef = useRef<AbortController | null>(null);
   const requestIdRef = useRef(0);
+  const activeIdRef = useRef<string | null>(null);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
   const [loadingId, setLoadingId] = useState<string | null>(null);
 
@@ -31,6 +37,8 @@ export function useSpeechPlayback() {
     abortRef.current?.abort();
     abortRef.current = null;
     requestIdRef.current += 1;
+    activeIdRef.current = null;
+    inflightRef.current.clear();
     const sound = soundRef.current;
     soundRef.current = null;
     setSpeakingId(null);
@@ -57,40 +65,69 @@ export function useSpeechPlayback() {
     cacheRef.current.clear();
   }, [stop]);
 
+  const ensureAudio = useCallback((messageId: string, text: string, personality: string) => {
+    const cached = cacheRef.current.get(messageId);
+    if (cached) return Promise.resolve(cached);
+
+    const existing = inflightRef.current.get(messageId);
+    if (existing) return existing;
+
+    const abort = new AbortController();
+    abortRef.current = abort;
+    const requestId = requestIdRef.current;
+    const pending = (async () => {
+      const timer = setTimeout(() => abort.abort(), SPEECH_CLIENT_TIMEOUT_MS);
+      setLoadingId(messageId);
+      try {
+        const { audio, mimeType } = await synthesizeSpeech(text, personality, abort.signal);
+        if (requestId !== requestIdRef.current || abort.signal.aborted) return null;
+        const file = new File(Paths.cache, `penda-speech-${messageId}.${extensionFor(mimeType)}`);
+        file.write(new Uint8Array(audio));
+        cacheRef.current.set(messageId, file.uri);
+        return file.uri;
+      } catch (error) {
+        if (requestId !== requestIdRef.current || isAbortError(error)) return null;
+        console.error('Speech synthesis failed:', error instanceof Error ? error.message : error);
+        throw error;
+      } finally {
+        clearTimeout(timer);
+        if (requestId === requestIdRef.current) {
+          setLoadingId((id) => (id === messageId ? null : id));
+        }
+        inflightRef.current.delete(messageId);
+      }
+    })();
+    inflightRef.current.set(messageId, pending);
+    return pending;
+  }, []);
+
+  /** Start synthesizing without playing, so voice turns can overlap TTS with the chat stream. */
+  const prepare = useCallback(
+    async (messageId: string, text: string, personality: string): Promise<void> => {
+      if (!text.trim()) return;
+      try {
+        await ensureAudio(messageId, text, personality);
+      } catch {
+        /* speak() surfaces the error if playback is still wanted */
+      }
+    },
+    [ensureAudio],
+  );
+
   /** Resolves once playback ends (or fails) so callers can sequence after it. */
   const speak = useCallback(
     async (messageId: string, text: string, personality: string): Promise<void> => {
-      await stop();
       if (!text.trim()) return;
+      if (activeIdRef.current && activeIdRef.current !== messageId) await stop();
+      activeIdRef.current = messageId;
 
-      let fileUri = cacheRef.current.get(messageId);
-      if (!fileUri) {
-        const abort = new AbortController();
-        abortRef.current = abort;
-        const requestId = requestIdRef.current;
-        const timer = setTimeout(() => abort.abort(), SPEECH_CLIENT_TIMEOUT_MS);
-        setLoadingId(messageId);
-        try {
-          const { audio, mimeType } = await synthesizeSpeech(text, personality, abort.signal);
-          if (requestId !== requestIdRef.current || abort.signal.aborted) return;
-          const ext = mimeType.includes('mpeg') ? 'mp3' : 'wav';
-          const file = new File(Paths.cache, `penda-speech-${messageId}.${ext}`);
-          file.write(audio, { encoding: 'base64' });
-          fileUri = file.uri;
-          cacheRef.current.set(messageId, fileUri);
-        } catch (error) {
-          if (isAbortError(error) || requestId !== requestIdRef.current) return;
-          console.error('Speech synthesis failed:', error instanceof Error ? error.message : error);
-          return;
-        } finally {
-          clearTimeout(timer);
-          if (requestId === requestIdRef.current) {
-            setLoadingId((id) => (id === messageId ? null : id));
-          }
-        }
+      let fileUri: string | null = null;
+      try {
+        fileUri = await ensureAudio(messageId, text, personality);
+      } catch {
+        return;
       }
-
-      if (!fileUri) return;
+      if (!fileUri || activeIdRef.current !== messageId) return;
 
       // Recording leaves the session in record mode; flip back so playback
       // reliably comes out the speaker instead of staying silent.
@@ -109,10 +146,10 @@ export function useSpeechPlayback() {
       });
       setSpeakingId((id) => (id === messageId ? null : id));
     },
-    [stop],
+    [ensureAudio, stop],
   );
 
   useEffect(() => () => reset(), [reset]);
 
-  return { speak, stop, reset, speakingId, loadingId };
+  return { speak, prepare, stop, reset, speakingId, loadingId };
 }

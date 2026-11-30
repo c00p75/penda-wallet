@@ -191,8 +191,15 @@ export async function sendChatMessageStream(
 }
 
 export interface SynthesizeSpeechResult {
-  audio: string;
+  audio: ArrayBuffer;
   mimeType: string;
+}
+
+function base64ToArrayBuffer(base64: string): ArrayBuffer {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes.buffer;
 }
 
 export async function synthesizeSpeech(
@@ -200,24 +207,51 @@ export async function synthesizeSpeech(
   personality?: string,
   signal?: AbortSignal,
 ): Promise<SynthesizeSpeechResult> {
-  const invoke = supabase.functions.invoke<SynthesizeSpeechResult>('synthesize-speech', {
-    body: { text, personality },
+  const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
+  const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !anonKey) throw new Error('Missing Supabase env for speech');
+
+  const { data: sessionData } = await supabase.auth.getSession();
+  const accessToken = sessionData.session?.access_token;
+  if (!accessToken) throw new Error('Not signed in');
+
+  const res = await fetch(`${url}/functions/v1/synthesize-speech`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      apikey: anonKey,
+      'Content-Type': 'application/json',
+      Accept: 'audio/*, application/json',
+    },
+    body: JSON.stringify({ text, personality }),
+    signal,
   });
 
-  const { data, error } = signal
-    ? await Promise.race([
-        invoke,
-        new Promise<never>((_, reject) => {
-          const fail = () => reject(new DOMException('Aborted', 'AbortError'));
-          if (signal.aborted) fail();
-          else signal.addEventListener('abort', fail, { once: true });
-        }),
-      ])
-    : await invoke;
+  if (!res.ok) {
+    let errText = `Speech synthesis failed (${res.status})`;
+    try {
+      const body = (await res.json()) as { error?: string; message?: string };
+      if (typeof body.error === 'string' && body.error) errText = body.error;
+      else if (typeof body.message === 'string' && body.message) errText = body.message;
+    } catch {
+      /* body wasn't JSON */
+    }
+    throw new Error(errText);
+  }
 
-  if (error) throw await unwrapFunctionError(error);
-  if (!data) throw new Error('Empty response from synthesize-speech function');
-  return data;
+  const contentType = res.headers.get('Content-Type') ?? '';
+  if (contentType.includes('application/json')) {
+    const data = (await res.json()) as { audio?: string; mimeType?: string };
+    if (typeof data.audio !== 'string' || !data.audio) {
+      throw new Error('Empty response from synthesize-speech function');
+    }
+    return { audio: base64ToArrayBuffer(data.audio), mimeType: data.mimeType || 'audio/wav' };
+  }
+
+  const mimeType = contentType.split(';')[0]?.trim() || 'audio/wav';
+  const audio = await res.arrayBuffer();
+  if (audio.byteLength <= 0) throw new Error('Empty response from synthesize-speech function');
+  return { audio, mimeType };
 }
 
 export async function confirmAiAction(

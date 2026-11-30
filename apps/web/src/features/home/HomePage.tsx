@@ -213,7 +213,7 @@ export function HomePage() {
   const uploadReceipt = useUploadReceipt(wallet?.id)
 
   const { isPremium, data: entitlement } = useEntitlement(session?.user.id)
-  const { data: profile } = useProfile(session?.user.id)
+  const { data: profile, isLoading: isProfileLoading } = useProfile(session?.user.id)
   const updateProfile = useUpdateProfile(session?.user.id)
   const persona = personalityMeta(profile?.ai_personality)
   const blindBudgeting = !!profile?.blind_budgeting
@@ -245,7 +245,6 @@ export function HomePage() {
   const [layoutSheetOpen, setLayoutSheetOpen] = useState(false)
   const [gettingStarted, setGettingStarted] = useState<GettingStartedState | null>(null)
   const receiptInputRef = useRef<HTMLInputElement>(null)
-  const walkthroughActive = useOnboardingStore((s) => s.walkthroughActive)
   const setWalkthroughActive = useOnboardingStore((s) => s.setWalkthroughActive)
 
   useWalletRealtime(wallet?.id)
@@ -498,22 +497,19 @@ export function HomePage() {
 
   if (isAuthLoading) return null
   if (!session) return <Navigate to="/login" replace />
-  if (isWalletLoading) return null
+  if (isWalletLoading || isProfileLoading) return null
   if (profile?.scheduled_deletion_at) return <RestoreAccountScreen profile={profile} />
 
   if (
-    shouldShowFirstRunOnboarding({
-      onboardingCompletedAt: profile?.onboarding_completed_at,
-      moneyAccountCount: wallets.length,
-      walkthroughActive,
-      walkthroughActiveForCurrentAccount: !!wallet && isWalkthroughActive(wallet.id),
-    })
+    profile &&
+    shouldShowFirstRunOnboarding({ onboardingCompletedAt: profile.onboarding_completed_at })
   ) {
     return <OnboardingScreen />
   }
   if (
+    profile &&
     shouldShowCreateMoneyAccountLite({
-      onboardingCompletedAt: profile?.onboarding_completed_at,
+      onboardingCompletedAt: profile.onboarding_completed_at,
       moneyAccountCount: wallets.length,
     })
   ) {

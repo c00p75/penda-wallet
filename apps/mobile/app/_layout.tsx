@@ -116,6 +116,10 @@ export default function RootLayout() {
           <Stack.Screen name="settle-up" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="activity" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="ai-actions" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="invites" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="radar" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="calculator" options={{ animation: 'slide_from_right' }} />
+          <Stack.Screen name="goals/[id]" options={{ animation: 'slide_from_right' }} />
           <Stack.Screen name="lock-setup" options={{ presentation: 'modal' }} />
         </Stack>
       </QueryClientProvider>

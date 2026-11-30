@@ -105,8 +105,27 @@ export function useVoiceRecorder({ currency, onError, onLevel }: VoiceRecorderOp
         await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
         const recording = new Audio.Recording();
         await recording.prepareToRecordAsync({
-          ...Audio.RecordingOptionsPresets.HIGH_QUALITY,
           isMeteringEnabled: true,
+          android: {
+            extension: '.m4a',
+            outputFormat: Audio.AndroidOutputFormat.MPEG_4,
+            audioEncoder: Audio.AndroidAudioEncoder.AAC,
+            sampleRate: 16000,
+            numberOfChannels: 1,
+            bitRate: 48000,
+          },
+          ios: {
+            extension: '.m4a',
+            outputFormat: Audio.IOSOutputFormat.MPEG4AAC,
+            audioQuality: Audio.IOSAudioQuality.MEDIUM,
+            sampleRate: 16000,
+            numberOfChannels: 1,
+            bitRate: 48000,
+          },
+          web: {
+            mimeType: 'audio/webm',
+            bitsPerSecond: 48000,
+          },
         });
         recording.setOnRecordingStatusUpdate((status) => {
           if (!status.isRecording) return;

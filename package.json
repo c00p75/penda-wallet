@@ -23,7 +23,7 @@
     "test:web": "npm run test --workspace=apps/web",
     "test:money-core": "npm run test --workspace=@penda/money-core",
     "test:mobile": "npm run test --workspace=apps/mobile",
-    "test:edge": "deno test --allow-env supabase/functions/_shared",
+    "test:edge": "deno test --allow-env supabase/functions/_shared supabase/functions/synthesize-speech",
     "gen:types": "supabase gen types typescript --linked > supabase/functions/_shared/database.types.ts",
     "prepare": "husky"
   },

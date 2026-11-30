@@ -9,6 +9,7 @@ import { TransactionRow } from '@/src/components/TransactionRow';
 import { ProgressBar } from '@/src/components/ProgressBar';
 import { colors, spacing } from '@/src/lib/theme';
 import { formatMoney } from '@/src/lib/money';
+import { fetchUnreadNotificationCount } from '@/src/api/notifications';
 import { fetchTransactions } from '@/src/api/transactions';
 import { fetchBudgetProgress } from '@/src/api/budgets';
 import { fetchSavingsGoals } from '@/src/api/goals';
@@ -80,6 +81,11 @@ export default function HomeScreen() {
     enabled: !!wallet?.id,
   });
 
+  const { data: unreadCount = 0 } = useQuery({
+    queryKey: ['notifications-unread'],
+    queryFn: fetchUnreadNotificationCount,
+  });
+
   const { data: pocketTypes = [] } = useQuery({
     queryKey: ['pocket-types', wallet?.id],
     queryFn: () => fetchPocketTypes(wallet!.id),
@@ -135,6 +141,13 @@ export default function HomeScreen() {
         <View style={styles.topActions}>
           <AnimatedPressable onPress={() => router.push('/notifications')} style={styles.iconBtn}>
             <Ionicons name="notifications-outline" size={22} color={colors.text} />
+            {unreadCount > 0 ? (
+              <View style={styles.badge}>
+                <Text variant="caption" color="#FFF" style={styles.badgeText}>
+                  {unreadCount > 9 ? '9+' : String(unreadCount)}
+                </Text>
+              </View>
+            ) : null}
           </AnimatedPressable>
           <AnimatedPressable onPress={() => router.push('/settings')} style={styles.iconBtn}>
             <Ionicons name="settings-outline" size={22} color={colors.text} />
@@ -348,6 +361,22 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  badge: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: colors.rose,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
+  },
+  badgeText: {
+    fontSize: 9,
+    lineHeight: 12,
   },
   sectionHeader: {
     flexDirection: 'row',

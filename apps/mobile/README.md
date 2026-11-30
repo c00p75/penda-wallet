@@ -33,6 +33,9 @@ In Supabase Auth URL Configuration, add:
 | Area | Status |
 |------|--------|
 | Auth, home, chat, ledger, budgets, goals, analytics | Core |
+| Settings (You / Habits / AI / More) matching web prefs | Settings |
+| Notifications inbox (filters, open, archive) | Home bell / Settings |
+| Invites, money radar, calculator, goal detail | Settings → More |
 | Cashflow, journal, simulator | Settings → More |
 | Business / family hubs | Settings → More |
 | Challenges, missions, settle-up | Settings → More |

@@ -24,11 +24,10 @@ export function bytesToBase64(bytes: Uint8Array): string {
  * Wrap raw 16-bit PCM audio in a 44-byte RIFF/WAVE header so it becomes a
  * playable .wav file. Gemini's TTS models emit mono 24kHz PCM16 by default.
  */
-export function pcmToWavBase64(
-  pcmBase64: string,
+export function pcmToWavBytes(
+  pcmBytes: Uint8Array,
   { sampleRate = 24000, channels = 1, bitsPerSample = 16 } = {},
-): string {
-  const pcmBytes = base64ToBytes(pcmBase64)
+): Uint8Array {
   const byteRate = (sampleRate * channels * bitsPerSample) / 8
   const blockAlign = (channels * bitsPerSample) / 8
   const dataSize = pcmBytes.length
@@ -55,5 +54,12 @@ export function pcmToWavBase64(
   view.setUint32(40, dataSize, true)
 
   new Uint8Array(buffer, 44).set(pcmBytes)
-  return bytesToBase64(new Uint8Array(buffer))
+  return new Uint8Array(buffer)
+}
+
+export function pcmToWavBase64(
+  pcmBase64: string,
+  opts?: { sampleRate?: number; channels?: number; bitsPerSample?: number },
+): string {
+  return bytesToBase64(pcmToWavBytes(base64ToBytes(pcmBase64), opts))
 }

@@ -35,3 +35,16 @@ export async function markNotificationsRead(ids?: string[]): Promise<number> {
   if (error) throw error;
   return Number(data ?? 0);
 }
+
+export async function recordNotificationOpen(id: string): Promise<void> {
+  const { error } = await supabase.rpc('record_notification_open', { p_id: id });
+  if (error) throw error;
+}
+
+export async function archiveNotification(id: string): Promise<void> {
+  const { error } = await supabase
+    .from('notifications')
+    .update({ archived_at: new Date().toISOString(), read_at: new Date().toISOString() })
+    .eq('id', id);
+  if (error) throw error;
+}

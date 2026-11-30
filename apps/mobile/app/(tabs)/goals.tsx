@@ -76,6 +76,7 @@ export default function GoalsScreen() {
   function openGoalMenu(goalId: string, name: string) {
     Alert.alert(name, undefined, [
       { text: 'Cancel', style: 'cancel' },
+      { text: 'Open', onPress: () => router.push(`/goals/${goalId}`) },
       { text: 'Archive', onPress: () => archiveMutation.mutate(goalId) },
     ]);
   }
@@ -122,7 +123,10 @@ export default function GoalsScreen() {
           return (
             <Card key={goal.id} style={styles.card}>
               <View style={styles.cardHeader}>
-                <View style={styles.cardTitleBlock}>
+                <AnimatedPressable
+                  onPress={() => router.push(`/goals/${goal.id}`)}
+                  style={styles.cardTitleBlock}
+                >
                   <Text variant="h3">
                     {goal.icon ? `${goal.icon} ` : ''}
                     {goal.name}
@@ -130,7 +134,7 @@ export default function GoalsScreen() {
                   <Text variant="label" color={colors.iris}>
                     {Math.round(pct * 100)}%
                   </Text>
-                </View>
+                </AnimatedPressable>
                 <AnimatedPressable
                   onPress={() => openGoalMenu(goal.id, goal.name)}
                   style={styles.menuBtn}

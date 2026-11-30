@@ -92,8 +92,16 @@ export default function ProfileScreen() {
         <ProfileField label="Default currency" value={profile.default_currency} />
         <ProfileField label="AI personality" value={profile.ai_personality.replace(/_/g, ' ')} />
         <ProfileField label="Mode" value={profile.mode} />
-        <ProfileField label="Notifications" value={profile.notification_opt_in ? 'On' : 'Off'} />
+        <ProfileField
+          label="Life event"
+          value={profile.life_event?.label ?? 'None'}
+        />
+        <ProfileField
+          label="Notifications"
+          value={profile.notification_opt_in ? 'On' : 'Off'}
+        />
       </Card>
+      <Button title="Edit in Settings" onPress={() => router.push('/settings')} />
     </Screen>
   );
 }

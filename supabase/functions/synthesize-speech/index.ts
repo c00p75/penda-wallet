@@ -4,7 +4,8 @@ import type { Database } from '../_shared/database.types.ts'
 import { corsHeadersFor } from '../_shared/cors.ts'
 import { checkRateLimits } from '../_shared/rateLimit.ts'
 import { PERSONALITY_VOICES, resolvePersonality } from '../_shared/personas.ts'
-import { bytesToBase64, pcmToWavBase64 } from './wav.ts'
+import { hedgeFirst } from './hedge.ts'
+import { base64ToBytes, bytesToBase64, pcmToWavBytes } from './wav.ts'
 import { truncateForSpeech } from './speechText.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!
@@ -15,8 +16,11 @@ const ELEVENLABS_API_KEY = Deno.env.get('ELEVENLABS_API_KEY')
 
 const GEMINI_TTS_MODEL = 'gemini-3.1-flash-tts-preview'
 const GROQ_TTS_MODEL = 'canopylabs/orpheus-v1-english'
-const ELEVENLABS_MODEL = 'eleven_multilingual_v2'
-const PROVIDER_TIMEOUT_MS = 8_000
+const ELEVENLABS_MODEL = 'eleven_flash_v2_5'
+const PROVIDER_TIMEOUT_MS = 6_000
+// Start Gemini if Groq hasn't returned yet. Sequential 8s+8s fallbacks used
+// to outrun the 12s client timeout, leaving the play spinner spinning.
+const HEDGE_MS = 1_200
 
 // Same free-hero philosophy as transcribe-voice (roadmap bet 9): ungated, but
 // rate-limited since audio generation costs more than a text turn.
@@ -26,7 +30,7 @@ const SPEECH_RATE_LIMITS = {
 }
 
 interface SpeechResult {
-  audio: string
+  bytes: Uint8Array
   mimeType: string
   provider: 'gemini' | 'groq' | 'elevenlabs'
 }
@@ -75,7 +79,8 @@ async function synthesizeWithGemini(text: string, voiceName: string): Promise<Sp
     'Gemini TTS',
   )
 
-  return { audio: pcmToWavBase64(geminiPcmBase64(response)), mimeType: 'audio/wav', provider: 'gemini' }
+  const pcm = base64ToBytes(geminiPcmBase64(response))
+  return { bytes: pcmToWavBytes(pcm), mimeType: 'audio/wav', provider: 'gemini' }
 }
 
 async function synthesizeWithGroq(text: string, voice: string): Promise<SpeechResult> {
@@ -96,43 +101,42 @@ async function synthesizeWithGroq(text: string, voice: string): Promise<SpeechRe
   if (!res.ok) {
     throw new Error(`Groq TTS error ${res.status}: ${await res.text()}`)
   }
-  const bytes = new Uint8Array(await res.arrayBuffer())
-  return { audio: bytesToBase64(bytes), mimeType: 'audio/wav', provider: 'groq' }
+  return { bytes: new Uint8Array(await res.arrayBuffer()), mimeType: 'audio/wav', provider: 'groq' }
 }
 
 async function synthesizeWithElevenLabs(text: string, voiceId: string): Promise<SpeechResult> {
-  const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`, {
-    method: 'POST',
-    headers: {
-      'xi-api-key': ELEVENLABS_API_KEY!,
-      'Content-Type': 'application/json',
+  const res = await fetch(
+    `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_22050_32`,
+    {
+      method: 'POST',
+      headers: {
+        'xi-api-key': ELEVENLABS_API_KEY!,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ text, model_id: ELEVENLABS_MODEL }),
+      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
     },
-    body: JSON.stringify({ text, model_id: ELEVENLABS_MODEL }),
-    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
-  })
+  )
   if (!res.ok) {
     throw new Error(`ElevenLabs TTS error ${res.status}: ${await res.text()}`)
   }
-  const bytes = new Uint8Array(await res.arrayBuffer())
-  return { audio: bytesToBase64(bytes), mimeType: 'audio/mpeg', provider: 'elevenlabs' }
+  return { bytes: new Uint8Array(await res.arrayBuffer()), mimeType: 'audio/mpeg', provider: 'elevenlabs' }
 }
 
 async function synthesizeSpeech(text: string, personality: string): Promise<SpeechResult> {
   const resolved = resolvePersonality(personality)
   const voices = PERSONALITY_VOICES[resolved] ?? PERSONALITY_VOICES.balanced_coach!
 
-  // Groq first: Orpheus is the low-latency path. Gemini TTS often stalls on
-  // preview models, which used to leave the play spinner spinning for ages.
+  // Groq is usually fastest. Hedge Gemini so a stalled Orpheus call doesn't
+  // sit for the full provider timeout before we even try the backup.
   try {
-    return await synthesizeWithGroq(text, voices.groq)
+    return await hedgeFirst(
+      () => synthesizeWithGroq(text, voices.groq),
+      () => synthesizeWithGemini(text, voices.gemini),
+      HEDGE_MS,
+    )
   } catch (error) {
-    console.error('Groq TTS failed, falling back to Gemini:', error instanceof Error ? error.message : error)
-  }
-
-  try {
-    return await synthesizeWithGemini(text, voices.gemini)
-  } catch (error) {
-    console.error('Gemini TTS failed:', error instanceof Error ? error.message : error)
+    console.error('Groq and Gemini TTS failed:', error instanceof Error ? error.message : error)
   }
 
   if (ELEVENLABS_API_KEY) {
@@ -182,7 +186,7 @@ Deno.serve(async (req) => {
     }
 
     const result = await synthesizeSpeech(truncateForSpeech(text), personality ?? 'balanced_coach')
-    return respond(result)
+    return wantsBinaryAudio(req) ? audioResponse(result, cors) : jsonAudioResponse(result, cors)
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
     return respond({ error: 'Something went wrong on our side. Please try again.' }, 500)
@@ -193,5 +197,32 @@ function jsonResponse(body: unknown, cors: Record<string, string>, status: numbe
   return new Response(JSON.stringify(body), {
     status,
     headers: { ...cors, 'Content-Type': 'application/json' },
+  })
+}
+
+/** New clients send Accept: audio/*. supabase.functions.invoke does not, so default JSON. */
+function wantsBinaryAudio(req: Request): boolean {
+  const accept = req.headers.get('Accept') ?? ''
+  return /\baudio\//i.test(accept)
+}
+
+function jsonAudioResponse(result: SpeechResult, cors: Record<string, string>) {
+  return jsonResponse(
+    { audio: bytesToBase64(result.bytes), mimeType: result.mimeType, provider: result.provider },
+    cors,
+    200,
+  )
+}
+
+function audioResponse(result: SpeechResult, cors: Record<string, string>) {
+  const copy = new Uint8Array(result.bytes.byteLength)
+  copy.set(result.bytes)
+  return new Response(copy.buffer, {
+    status: 200,
+    headers: {
+      ...cors,
+      'Content-Type': result.mimeType,
+      'Cache-Control': 'no-store',
+    },
   })
 }

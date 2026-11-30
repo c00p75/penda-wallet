@@ -79,6 +79,7 @@ import {
 import type { ChatMode, OnboardingSkip } from './chatStore'
 import { invalidateAfterChatResponse, useConfirmAiAction, useSendChatMessage } from './hooks'
 import { suggestedPromptsFor } from './suggestedPrompts'
+import { shouldPrefetchSpeech } from './speechPrefetch'
 import { useSpeechInterim } from './useSpeechInterim'
 import { useVoiceRecorder } from './useVoiceRecorder'
 import type { PageContext } from './pageContext'
@@ -813,6 +814,8 @@ export function ChatSheet({
     const abort = new AbortController()
     streamAbortRef.current = abort
     let finished = false
+    let streamed = ''
+    let speechPrepared = false
 
     const fail = async (error: unknown) => {
       if (finished) return
@@ -873,11 +876,21 @@ export function ChatSheet({
       {
         onMeta: ({ conversationId: id }) => setConversationId(id),
         onToken: ({ text: delta }) => {
+          streamed += delta
           setMessages((prev) =>
             prev.map((m) => (m.id === bubbleId ? { ...m, text: m.text + delta } : m)),
           )
+          if (voiceTurnRef.current && !speechPrepared && shouldPrefetchSpeech(streamed)) {
+            speechPrepared = true
+            void speech.prepare(bubbleId, streamed, persona.value)
+          }
         },
         onReset: () => {
+          streamed = ''
+          if (speechPrepared) {
+            speechPrepared = false
+            speech.stop()
+          }
           setMessages((prev) => prev.map((m) => (m.id === bubbleId ? { ...m, text: '' } : m)))
         },
         onDone: (result) => {

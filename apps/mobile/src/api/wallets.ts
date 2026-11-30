@@ -1,5 +1,5 @@
 import { supabase } from '@/src/lib/supabase';
-import type { Wallet, WalletMember } from '@/src/api/types';
+import type { MyWalletInvite, Wallet, WalletMember } from '@/src/api/types';
 
 export async function fetchWallets(userId: string): Promise<Wallet[]> {
   const { data, error } = await supabase
@@ -25,4 +25,20 @@ export async function fetchWalletMembers(walletId: string): Promise<WalletMember
   const { data, error } = await supabase.rpc('get_wallet_members', { p_wallet_id: walletId });
   if (error) throw error;
   return data as WalletMember[];
+}
+
+export async function fetchMyWalletInvites(): Promise<MyWalletInvite[]> {
+  const { data, error } = await supabase.rpc('get_my_wallet_invites');
+  if (error) throw error;
+  return (data ?? []) as MyWalletInvite[];
+}
+
+export async function acceptWalletInvite(inviteId: string): Promise<void> {
+  const { error } = await supabase.rpc('accept_wallet_invite', { p_invite_id: inviteId });
+  if (error) throw error;
+}
+
+export async function declineWalletInvite(inviteId: string): Promise<void> {
+  const { error } = await supabase.rpc('decline_wallet_invite', { p_invite_id: inviteId });
+  if (error) throw error;
 }

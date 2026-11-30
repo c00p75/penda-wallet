@@ -1,3 +1,7 @@
+import type { NotificationPrefs } from '@/src/lib/notificationPrefs';
+import type { CompanionPrefs } from '@/src/lib/companionPrefs';
+import type { AiConsent, AiTrust, LifeEvent, ProfileMode } from '@/src/lib/profileMeta';
+
 export interface Wallet {
   id: string;
   name: string;
@@ -108,6 +112,14 @@ export interface SavingsGoal {
   updated_at: string;
 }
 
+export interface SavingsContribution {
+  id: string;
+  goal_id: string;
+  amount_minor: number;
+  contributed_date: string;
+  created_at: string;
+}
+
 export interface SavingsGoalInput {
   name: string;
   icon: string | null;
@@ -124,30 +136,58 @@ export interface Profile {
   avatar_url: string | null;
   default_currency: string;
   ai_personality: string;
-  mode: string;
+  mode: ProfileMode;
   household_size: number | null;
   primary_goal: string | null;
   primary_goals: string[] | null;
   income_range: string | null;
   gender: string;
   notification_opt_in: boolean;
-  notification_prefs: Record<string, unknown>;
-  ai_consent: Record<string, unknown>;
-  ai_trust: Record<string, unknown>;
+  notification_prefs: NotificationPrefs;
+  companion_prefs: CompanionPrefs;
+  timezone: string | null;
+  ai_consent: AiConsent;
+  ai_trust: AiTrust;
   blind_budgeting: boolean;
   tax_reserve_pct: number;
   round_up_enabled: boolean;
   pay_yourself_first_pct: number;
   habits_goal_id: string | null;
+  life_event: LifeEvent | null;
+  scheduled_deletion_at: string | null;
+  onboarding_completed_at: string | null;
   created_at: string;
 }
 
 export interface ProfileInput {
   display_name?: string | null;
   ai_personality?: string;
+  mode?: ProfileMode;
   notification_opt_in?: boolean;
+  notification_prefs?: NotificationPrefs;
+  companion_prefs?: CompanionPrefs;
+  timezone?: string | null;
   tax_reserve_pct?: number;
-  ai_consent?: Record<string, unknown>;
+  ai_consent?: AiConsent;
+  ai_trust?: AiTrust;
+  blind_budgeting?: boolean;
+  round_up_enabled?: boolean;
+  pay_yourself_first_pct?: number;
+  habits_goal_id?: string | null;
+  life_event?: LifeEvent | null;
+  onboarding_completed_at?: string | null;
+}
+
+export type InviteRole = 'editor' | 'viewer';
+
+export interface MyWalletInvite {
+  id: string;
+  wallet_id: string;
+  wallet_name: string;
+  role: InviteRole;
+  invited_by_name: string;
+  created_at: string;
+  expires_at: string;
 }
 
 export type WalletRole = 'owner' | 'editor' | 'viewer';
